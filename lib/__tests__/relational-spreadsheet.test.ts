@@ -4,6 +4,7 @@ import {
   computeCategoryAllocationSummary,
   computeStudentRelationalTotals,
   countEnteredScoresForColumn,
+  getSpreadsheetLabel,
   groupAssessmentsByCategory,
   hasTeacherSubAssessments,
   resolveAssessmentEntryTarget,
@@ -292,5 +293,23 @@ describe("conditional sub-assessment routing helpers", () => {
     expect(examTarget?.isVirtualDefault).toBe(false);
     expect(examTarget?.returnsToCategoryList).toBe(false);
     expect(examTarget?.assessment.originalIndex).toBe(2);
+  });
+
+  it("prefers custom spreadsheet title over primary class arm in getSpreadsheetLabel", () => {
+    expect(
+      getSpreadsheetLabel({
+        title: "SS1 Mathematics - End-of-term",
+        subject: { name: "Mathematics" },
+        classLevel: { name: "SSS 1 ART/HUMANITIES" },
+      }),
+    ).toBe("SS1 Mathematics - End-of-term");
+
+    expect(
+      getSpreadsheetLabel({
+        title: "   ",
+        subject: { name: "Mathematics" },
+        classLevel: { name: "SSS 1 SCIENCE" },
+      }),
+    ).toBe("Mathematics - SSS 1 SCIENCE");
   });
 });

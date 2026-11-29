@@ -390,15 +390,19 @@ export function getErrorMessage(error: unknown, fallback: string) {
 }
 
 export function getSpreadsheetLabel(spreadsheet: SpreadsheetIdentity) {
+  const title = spreadsheet.title?.trim() || "";
+  if (title) {
+    return title;
+  }
+
   const subjectName = spreadsheet.subject?.name?.trim() || "";
   const className = spreadsheet.classLevel?.name?.trim() || "";
-  const title = spreadsheet.title?.trim() || "";
 
   if (subjectName && className) {
     return `${subjectName} - ${className}`;
   }
 
-  return subjectName || className || title || "Spreadsheet";
+  return subjectName || className || "Spreadsheet";
 }
 
 export function getOrderedAssessments(
