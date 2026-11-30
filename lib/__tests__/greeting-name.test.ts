@@ -21,4 +21,12 @@ describe("greetingName", () => {
     expect(greetingName("")).toBe("");
     expect(greetingName(undefined)).toBe("");
   });
+
+  it("omits generic role labels so greetings never read 'Welcome back, School'", () => {
+    expect(greetingName("School")).toBe("");
+    expect(greetingName("School Admin")).toBe("");
+    expect(greetingName("Admin")).toBe("");
+    expect(greetingName("Principal")).toBe("");
+    expect(greetingName("Owner")).toBe("");
+  });
 });

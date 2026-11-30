@@ -47,7 +47,16 @@ import { RoleOnboardingCard, type OnboardingStep } from "@/components/dashboard/
  * shown as "—" or hidden when there is nothing real to show; nothing is placeholder data.
  */
 
-type OverviewStat = { key: string; title: string; value: string | number; icon: LucideIcon; href?: string };
+type OverviewStat = {
+  key: string;
+  title: string;
+  value: string | number;
+  icon: LucideIcon;
+  href?: string;
+  actionLabel?: string;
+};
+
+const KNOWN_ACRONYMS = new Set(["sms", "cbt", "hr", "ict", "jss", "sss", "waec", "neco", "jamb"]);
 
 const TOOL_CATEGORIES: Record<string, { key: string; icon: LucideIcon }[]> = {
   Academics: [
@@ -91,8 +100,13 @@ const formatLabel = (value?: string | null) => {
   return value
     .trim()
     .replace(/[_-]+/g, " ")
-    .toLowerCase()
-    .replace(/\b\w/g, (ch) => ch.toUpperCase());
+    .split(/\s+/)
+    .map((word) => {
+      const lower = word.toLowerCase();
+      if (KNOWN_ACRONYMS.has(lower)) return lower.toUpperCase();
+      return lower.charAt(0).toUpperCase() + lower.slice(1);
+    })
+    .join(" ");
 };
 
 function statusBadgeTone(status?: string | null): string {
@@ -122,21 +136,35 @@ function localToday() {
 
 function StatCard({ stat }: { stat: OverviewStat }) {
   const Icon = stat.icon;
+  const isTextValue = typeof stat.value === "string" && stat.value.length > 4;
   return (
     <div className="@container flex flex-col gap-4 rounded-2xl border border-slate-200 bg-white p-5">
       <div className="flex items-center justify-between gap-2">
-        <span className="min-w-0 text-sm leading-snug text-slate-500">{stat.title}</span>
+        <span className="min-w-0 text-sm leading-snug text-slate-600">{stat.title}</span>
         {/* The icon steps aside when the tile is too narrow to hold it beside the label. */}
-        <div className="hidden h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-blue-50 text-blue-600 @min-[10rem]:flex">
+        <div
+          aria-hidden="true"
+          className="hidden h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-blue-50 text-blue-600 @min-[10rem]:flex"
+        >
           <Icon className="h-5 w-5" strokeWidth={2} />
         </div>
       </div>
-      <div className="flex flex-wrap items-end justify-between gap-x-2">
-        <span className="text-3xl font-bold tabular-nums text-slate-900">{stat.value}</span>
+      <div className="flex flex-wrap items-end justify-between gap-x-2 gap-y-1">
+        <span
+          className={cn(
+            "font-bold tabular-nums text-slate-900",
+            isTextValue ? "text-base leading-9 font-semibold text-slate-600" : "text-3xl",
+          )}
+        >
+          {stat.value}
+        </span>
         {stat.href && (
-          <Link href={stat.href} className="flex items-center gap-0.5 text-xs font-semibold text-blue-600 hover:text-blue-700 pointer-coarse:min-h-11">
-            Manage
-            <ChevronRight className="h-3.5 w-3.5" />
+          <Link
+            href={stat.href}
+            className="flex items-center gap-0.5 rounded text-xs font-semibold text-blue-600 hover:text-blue-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-1 pointer-coarse:min-h-11"
+          >
+            {stat.actionLabel ?? "Manage"}
+            <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
           </Link>
         )}
       </div>
@@ -222,6 +250,8 @@ export function AdminDesktopOverview({
         const stats = res?.overallStats;
         if (stats && (stats.totalRecords ?? 0) > 0 && typeof stats.attendanceRate === "number") {
           setAttendanceToday(`${Math.round(stats.attendanceRate)}%`);
+        } else {
+          setAttendanceToday("Not marked");
         }
       })
       .catch(() => {});
@@ -257,9 +287,11 @@ export function AdminDesktopOverview({
     ...(showTeachers ? [{ key: "teachers", title: "Teachers", value: counts.teachers, icon: Users }] : []),
     ...(showParents ? [{ key: "parents", title: "Parents", value: counts.parents, icon: Users }] : []),
     ...(showClasses
-      ? [{ key: "classes", title: "Classes", value: classCount ?? counts.classes ?? "—", icon: Building2, href: `${base}/classes` }]
+      ? [{ key: "classes", title: "Classes", value: classCount ?? counts.classes ?? "—", icon: Building2, href: `${base}/classes`, actionLabel: "Manage" }]
       : []),
-    ...(isPrivileged ? [{ key: "attendance", title: "Attendance today", value: attendanceToday, icon: ClipboardCheck }] : []),
+    ...(isPrivileged
+      ? [{ key: "attendance", title: "Attendance today", value: attendanceToday, icon: ClipboardCheck, href: `${base}/attendance`, actionLabel: attendanceToday === "Not marked" ? "Mark" : "View" }]
+      : []),
   ];
 
   const byKey = useMemo(() => new Map(visibleNavItems.map((item) => [item.key, item])), [visibleNavItems]);
@@ -279,36 +311,45 @@ export function AdminDesktopOverview({
   const formattedPlan = formatLabel(plan) || "Free";
   const planLabel = /\bplan$/i.test(formattedPlan) ? formattedPlan : `${formattedPlan} Plan`;
 
+  const hasOutstandingBalance = Boolean(debt && (debt.unpaid > 0 || debt.partial > 0 || debt.debtors > 0));
+  const hasAnyFeeActivity = Boolean(debt && (debt.unpaid > 0 || debt.partial > 0 || debt.paid > 0 || debt.debtors > 0));
+  const activeToolSlug = (currentTool ?? "tools").toLowerCase().replace(/[^a-z0-9]+/g, "-");
+
   return (
     <div className="mx-auto w-full max-w-6xl space-y-6">
       {/* Welcome banner */}
       <div className="relative flex items-start justify-between gap-6 overflow-hidden rounded-2xl bg-gradient-to-br from-blue-600 to-blue-700 p-7 text-white">
         <div className="relative z-10">
           <h1 className="mb-1 text-2xl font-bold">
-            Welcome back, <span className="capitalize">{firstName}</span>
+            Welcome back
+            {firstName ? (
+              <>
+                , <span className="capitalize">{firstName}</span>
+              </>
+            ) : null}
           </h1>
           <p className="mb-4 text-blue-100">
-            Here&apos;s what&apos;s happening at <span className="capitalize">{orgName}</span> today.
+            Today&apos;s overview for <span className="capitalize">{orgName}</span>.
           </p>
           <div className="flex w-fit items-center gap-2 rounded-full bg-white/15 px-3 py-1.5 text-sm">
-            <span className="h-1.5 w-1.5 rounded-full bg-emerald-300" />
+            <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-emerald-300" />
             <span className="font-medium">{statusLabel}</span>
             {categoryLabel && (
               <>
-                <span className="text-blue-200">·</span>
+                <span aria-hidden="true" className="text-blue-200">·</span>
                 <span>{categoryLabel}</span>
               </>
             )}
-            <span className="text-blue-200">·</span>
+            <span aria-hidden="true" className="text-blue-200">·</span>
             <span>{planLabel}</span>
           </div>
         </div>
         {canAddStudent && (
           <Link
             href={`${base}/students/new`}
-            className="relative z-10 flex shrink-0 items-center gap-2 whitespace-nowrap rounded-full bg-white px-4 py-2.5 text-sm font-semibold text-blue-700 transition-colors hover:bg-blue-50"
+            className="relative z-10 flex shrink-0 items-center gap-2 whitespace-nowrap rounded-full bg-white px-4 py-2.5 text-sm font-semibold text-blue-700 transition-colors hover:bg-blue-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white focus-visible:ring-offset-2 focus-visible:ring-offset-blue-700"
           >
-            <Plus className="h-4 w-4" />
+            <Plus className="h-4 w-4" aria-hidden="true" />
             Add Student
           </Link>
         )}
@@ -322,7 +363,7 @@ export function AdminDesktopOverview({
           <div className="m-rise">
             <div className="flex items-center justify-between gap-4 rounded-xl border border-amber-200 bg-amber-50 px-5 py-3.5">
               <div className="flex items-center gap-3">
-                <UserPlus className="h-5 w-5 shrink-0 text-amber-600" />
+                <UserPlus className="h-5 w-5 shrink-0 text-amber-600" aria-hidden="true" />
                 <p className="text-sm text-amber-900">
                   <span className="font-semibold">
                     {pendingInvites} pending invite{pendingInvites === 1 ? "" : "s"}
@@ -331,11 +372,15 @@ export function AdminDesktopOverview({
                 </p>
               </div>
               <div className="flex shrink-0 items-center gap-4">
-                <Link href={`${base}/invites`} className="text-sm font-semibold text-amber-800 hover:text-amber-900">
-                  Review
+                <Link
+                  href={`${base}/invites`}
+                  className="rounded text-sm font-semibold text-amber-800 hover:text-amber-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-700 focus-visible:ring-offset-1"
+                >
+                  Review invites
                 </Link>
                 <button
                   type="button"
+                  aria-label="Dismiss pending invites notice"
                   onClick={() => {
                     // Collapse first, unmount once the collapse has finished.
                     setInviteLeaving(true);
@@ -348,7 +393,7 @@ export function AdminDesktopOverview({
                       }
                     }, 280);
                   }}
-                  className="text-sm text-amber-700 hover:text-amber-900"
+                  className="rounded text-sm text-amber-800 hover:text-amber-950 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-700 focus-visible:ring-offset-1"
                 >
                   Dismiss
                 </button>
@@ -363,13 +408,13 @@ export function AdminDesktopOverview({
         <RoleOnboardingCard
           storageKey={`admin_${slug}`}
           badgeLabel="School Setup Guide"
-          title="Welcome to your school administration workspace"
-          subtitle="Complete these foundational steps to set up academic records, faculty access, student rosters, and term billing."
+          title="Finish setting up your school"
+          subtitle="Set up classes, teachers, students, and term fees to get started."
           steps={[
             {
               id: "classes",
               title: "Academic Classes",
-              description: "Configure classes, arms, and grade divisions for your school.",
+              description: "Create classes and arms (e.g. JSS 1A, SS 2B).",
               href: `${base}/classes`,
               actionText: (classCount ?? counts.classes ?? 0) > 0 ? "Review classes" : "Add classes",
               isComplete: (classCount ?? counts.classes ?? 0) > 0,
@@ -378,7 +423,7 @@ export function AdminDesktopOverview({
             {
               id: "teachers",
               title: "Staff & Teachers",
-              description: "Add teaching faculty and assign their respective subjects.",
+              description: "Add teachers and assign their classes and subjects.",
               href: `${base}/teachers`,
               actionText: counts.teachers > 0 ? "View teachers" : "Invite teachers",
               isComplete: counts.teachers > 0,
@@ -387,18 +432,18 @@ export function AdminDesktopOverview({
             {
               id: "students",
               title: "Enroll Students",
-              description: "Register student profiles or import class rosters.",
-              href: `${base}/students/new`,
+              description: "Register student profiles or import class lists.",
+              href: counts.students > 0 ? `${base}/students` : `${base}/students/new`,
               actionText: counts.students > 0 ? "View students" : "Enroll students",
               isComplete: counts.students > 0,
               icon: GraduationCap,
             },
             {
               id: "fees",
-              title: "Term Fee Structure",
-              description: "Set up termly fee schedules, invoices, and payment tracking.",
+              title: "Term Fees",
+              description: "Set up term fee schedules, invoices, and payment tracking.",
               href: `${base}/fee-structure`,
-              actionText: "Configure fees",
+              actionText: "Set up fees",
               isComplete: false,
               icon: DollarSign,
             },
@@ -418,112 +463,139 @@ export function AdminDesktopOverview({
       </div>
 
       {/* School info + finance snapshot */}
-      <div className="grid grid-cols-5 gap-6">
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-5">
         <section
           aria-labelledby="school-info-heading"
-          className={cn("rounded-2xl border border-slate-200 bg-white p-6", isPrivileged ? "col-span-3" : "col-span-5")}
+          className={cn("rounded-2xl border border-slate-200 bg-white p-6", isPrivileged ? "lg:col-span-3" : "lg:col-span-5")}
         >
           <div className="mb-5 flex items-start justify-between gap-3">
-            <div>
-              <h3 id="school-info-heading" className="text-base font-bold text-slate-900">School Information</h3>
-              <p className="text-sm text-slate-500">Your organization profile details</p>
-            </div>
+            <h2 id="school-info-heading" className="text-base font-bold text-slate-900">
+              School Information
+            </h2>
             {isPrivileged && (
               <Link
                 href={`${base}/settings`}
-                className="shrink-0 text-xs font-semibold text-blue-600 transition-colors hover:text-blue-700"
+                className="shrink-0 rounded text-xs font-semibold text-blue-600 transition-colors hover:text-blue-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-1"
               >
-                Edit details
+                Edit school details
               </Link>
             )}
           </div>
-          <div className="grid grid-cols-2 gap-y-5">
+          <dl className="grid grid-cols-2 gap-y-5">
             <div>
-              <div className="mb-1 text-xs text-slate-500">Category</div>
-              <div className="text-sm font-medium text-slate-900">{categoryLabel || "—"}</div>
+              <dt className="mb-1 text-xs text-slate-600">Category</dt>
+              <dd className="text-sm font-medium text-slate-900">{categoryLabel || "—"}</dd>
             </div>
             <div>
-              <div className="mb-1 text-xs text-slate-500">Type</div>
-              <div className="text-sm font-medium text-slate-900">{typeLabel || "—"}</div>
+              <dt className="mb-1 text-xs text-slate-600">Type</dt>
+              <dd className="text-sm font-medium text-slate-900">{typeLabel || "—"}</dd>
             </div>
             <div>
-              <div className="mb-1 text-xs text-slate-500">Status</div>
-              <span className={cn("inline-block rounded-full px-2.5 py-1 text-xs font-semibold", statusBadgeTone(status))}>
-                {statusLabel}
-              </span>
+              <dt className="mb-1 text-xs text-slate-600">Status</dt>
+              <dd>
+                <span className={cn("inline-block rounded-full px-2.5 py-1 text-xs font-semibold", statusBadgeTone(status))}>
+                  {statusLabel}
+                </span>
+              </dd>
             </div>
             <div>
-              <div className="mb-1 text-xs text-slate-500">Plan</div>
-              <div className="text-sm font-medium text-slate-900">{formattedPlan}</div>
+              <dt className="mb-1 text-xs text-slate-600">Plan</dt>
+              <dd className="text-sm font-medium text-slate-900">{formattedPlan}</dd>
             </div>
-          </div>
+          </dl>
         </section>
 
         {isPrivileged && (
-          <div className="col-span-2 flex flex-col rounded-2xl border border-slate-200 bg-white p-6">
-            <div className="mb-1 flex items-center justify-between">
-              <h3 className="text-base font-bold text-slate-900">Finance Snapshot</h3>
-              <AlertTriangle className="h-4 w-4 text-slate-300" />
+          <section
+            aria-labelledby="finance-snapshot-heading"
+            className="flex flex-col rounded-2xl border border-slate-200 bg-white p-6 lg:col-span-2"
+          >
+            <div className="mb-1 flex items-center justify-between gap-2">
+              <h2 id="finance-snapshot-heading" className="text-base font-bold text-slate-900">
+                Finance Snapshot
+              </h2>
+              {hasOutstandingBalance && (
+                <AlertTriangle className="h-4 w-4 text-amber-500" aria-hidden="true" />
+              )}
             </div>
-            <p className="mb-5 text-sm text-slate-500">Fees &amp; compliance, at a glance</p>
-            <div className="mb-5 grid grid-cols-2 gap-3">
+            <p className="mb-5 text-sm text-slate-600">Current term fee status</p>
+            <div className="mb-4 grid grid-cols-2 gap-3">
               <div className="rounded-lg bg-red-50 px-3 py-2.5">
-                <div className="mb-0.5 text-xs text-red-600">Unpaid</div>
-                <div className="text-lg font-bold tabular-nums text-red-700">{debt ? debt.unpaid : "—"}</div>
+                <div className="mb-0.5 text-xs text-red-700">Unpaid</div>
+                <div className="text-lg font-bold tabular-nums text-red-800">{debt ? debt.unpaid : "—"}</div>
               </div>
               <div className="rounded-lg bg-amber-50 px-3 py-2.5">
-                <div className="mb-0.5 text-xs text-amber-600">Partial</div>
-                <div className="text-lg font-bold tabular-nums text-amber-700">{debt ? debt.partial : "—"}</div>
+                <div className="mb-0.5 text-xs text-amber-700">Partial</div>
+                <div className="text-lg font-bold tabular-nums text-amber-800">{debt ? debt.partial : "—"}</div>
               </div>
               <div className="rounded-lg bg-emerald-50 px-3 py-2.5">
-                <div className="mb-0.5 text-xs text-emerald-600">Paid</div>
-                <div className="text-lg font-bold tabular-nums text-emerald-700">{debt ? debt.paid : "—"}</div>
+                <div className="mb-0.5 text-xs text-emerald-700">Paid</div>
+                <div className="text-lg font-bold tabular-nums text-emerald-800">{debt ? debt.paid : "—"}</div>
               </div>
               <div className="rounded-lg bg-slate-50 px-3 py-2.5">
-                <div className="mb-0.5 text-xs text-slate-500">Debtors</div>
-                <div className="text-lg font-bold tabular-nums text-slate-700">{debt ? debt.debtors : "—"}</div>
+                <div className="mb-0.5 text-xs text-slate-600">Students owing</div>
+                <div className="text-lg font-bold tabular-nums text-slate-800">{debt ? debt.debtors : "—"}</div>
               </div>
             </div>
+            {debt && !hasAnyFeeActivity && (
+              <p className="mb-4 text-xs text-slate-600">No term invoices recorded yet.</p>
+            )}
             <Link
-              href={`${base}/debt`}
-              className="mt-auto flex items-center justify-center gap-1.5 text-sm font-semibold text-blue-600 hover:text-blue-700"
+              href={debt && !hasAnyFeeActivity ? `${base}/fee-structure` : `${base}/debt`}
+              className="mt-auto flex items-center justify-center gap-1.5 rounded text-sm font-semibold text-blue-600 hover:text-blue-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-1"
             >
-              View full debt profile
-              <ArrowUpRight className="h-3.5 w-3.5" />
+              {debt && !hasAnyFeeActivity ? "Set up fees" : "View fee & debt report"}
+              <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" />
             </Link>
-          </div>
+          </section>
         )}
       </div>
 
       {/* Tool launcher: everything the sidebar leaves out */}
       {categories.length > 0 && (
-        <div className="rounded-2xl border border-slate-200 bg-white p-6">
+        <section
+          aria-labelledby="more-tools-heading"
+          className="rounded-2xl border border-slate-200 bg-white p-6"
+        >
           <div className="mb-1 flex items-center justify-between">
-            <h3 className="text-base font-bold text-slate-900">More for your school</h3>
+            <h2 id="more-tools-heading" className="text-base font-bold text-slate-900">
+              More for your school
+            </h2>
           </div>
-          <p className="mb-5 text-sm text-slate-500">
-            Finance, staff and facilities tools — grouped so the sidebar stays focused on daily work.
+          <p className="mb-5 text-sm text-slate-600">
+            Quick access to academics, finance, staff, facilities, and admin tools.
           </p>
 
           <div className="mb-5 flex items-center gap-1.5 overflow-x-auto" role="tablist" aria-label="Tool categories">
-            {categories.map(([name]) => (
-              <button
-                key={name}
-                type="button"
-                role="tab"
-                aria-selected={currentTool === name}
-                onClick={() => setActiveTool(name)}
-                className={cn(
-                  "shrink-0 rounded-full px-3.5 py-1.5 text-sm transition-colors pointer-coarse:min-h-11",
-                  currentTool === name ? "bg-blue-600 font-semibold text-white" : "bg-slate-50 font-medium text-slate-600 hover:bg-slate-100",
-                )}
-              >
-                {name}
-              </button>
-            ))}
+            {categories.map(([name]) => {
+              const tabSlug = name.toLowerCase().replace(/[^a-z0-9]+/g, "-");
+              return (
+                <button
+                  key={name}
+                  id={`tool-tab-${tabSlug}`}
+                  type="button"
+                  role="tab"
+                  aria-selected={currentTool === name}
+                  aria-controls={`tool-panel-${tabSlug}`}
+                  onClick={() => setActiveTool(name)}
+                  className={cn(
+                    "shrink-0 rounded-full px-3.5 py-1.5 text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-1 pointer-coarse:min-h-11",
+                    currentTool === name ? "bg-blue-600 font-semibold text-white" : "bg-slate-50 font-medium text-slate-600 hover:bg-slate-100",
+                  )}
+                >
+                  {name}
+                </button>
+              );
+            })}
           </div>
 
-          <div key={currentTool} className="m-stagger grid grid-cols-[repeat(auto-fill,minmax(8.5rem,1fr))] gap-3">
+          <div
+            key={currentTool}
+            id={`tool-panel-${activeToolSlug}`}
+            role="tabpanel"
+            aria-labelledby={`tool-tab-${activeToolSlug}`}
+            className="m-stagger grid grid-cols-[repeat(auto-fill,minmax(8.5rem,1fr))] gap-3"
+          >
             {(categories.find(([name]) => name === currentTool)?.[1] ?? []).map((tool) => {
               const item = byKey.get(tool.key)!;
               const Icon = tool.icon;
@@ -531,9 +603,12 @@ export function AdminDesktopOverview({
                 <Link
                   key={tool.key}
                   href={item.url}
-                  className="group flex flex-col items-start gap-3 rounded-xl border border-slate-200 bg-white p-4 text-left transition-[border-color,box-shadow,translate,scale] duration-200 ease-[var(--ease-out-smooth)] hover:-translate-y-0.5 hover:border-blue-200 hover:shadow-sm active:scale-[0.98]"
+                  className="group flex flex-col items-start gap-3 rounded-xl border border-slate-200 bg-white p-4 text-left transition-[border-color,box-shadow,translate,scale] duration-200 ease-[var(--ease-out-smooth)] hover:-translate-y-0.5 hover:border-blue-200 hover:shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-1 active:scale-[0.98]"
                 >
-                  <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-slate-50 transition-colors group-hover:bg-blue-50">
+                  <div
+                    aria-hidden="true"
+                    className="flex h-9 w-9 items-center justify-center rounded-lg bg-slate-50 transition-colors group-hover:bg-blue-50"
+                  >
                     <Icon className="h-5 w-5 text-slate-500 group-hover:text-blue-600" strokeWidth={2} />
                   </div>
                   <span className="text-sm font-medium text-slate-800">{item.title}</span>
@@ -541,7 +616,7 @@ export function AdminDesktopOverview({
               );
             })}
           </div>
-        </div>
+        </section>
       )}
     </div>
   );

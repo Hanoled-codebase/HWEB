@@ -108,26 +108,36 @@ export function RoleOnboardingCard({
           <button
             type="button"
             onClick={() => setCollapsed(!collapsed)}
-            aria-label={collapsed ? "Expand guide" : "Collapse guide"}
-            className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-700 transition-colors"
+            aria-expanded={!collapsed}
+            aria-label={collapsed ? "Expand setup guide" : "Collapse setup guide"}
+            title={collapsed ? "Expand setup guide" : "Collapse setup guide"}
+            className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100 hover:text-slate-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-1 transition-colors"
           >
-            {collapsed ? <ChevronDown className="h-4 w-4" /> : <ChevronUp className="h-4 w-4" />}
+            {collapsed ? <ChevronDown className="h-4 w-4" aria-hidden="true" /> : <ChevronUp className="h-4 w-4" aria-hidden="true" />}
           </button>
           <button
             type="button"
             onClick={handleDismiss}
-            aria-label="Dismiss guide"
-            className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-700 transition-colors"
+            aria-label="Dismiss setup guide"
+            title="Dismiss setup guide"
+            className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100 hover:text-slate-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-1 transition-colors"
           >
-            <X className="h-4 w-4" />
+            <X className="h-4 w-4" aria-hidden="true" />
           </button>
         </div>
       </div>
 
       {/* Progress bar */}
-      <div className="mt-4 h-1.5 w-full overflow-hidden rounded-full bg-slate-100">
+      <div
+        role="progressbar"
+        aria-label="School setup progress"
+        aria-valuenow={completedSteps}
+        aria-valuemin={0}
+        aria-valuemax={totalSteps}
+        className="mt-4 h-1.5 w-full overflow-hidden rounded-full bg-slate-100"
+      >
         <div
-          className="h-full bg-blue-600 transition-all duration-500 ease-out"
+          className="h-full bg-blue-600 transition-all duration-500 ease-out motion-reduce:transition-none"
           style={{ width: `${progressPercent}%` }}
         />
       </div>
@@ -148,17 +158,17 @@ export function RoleOnboardingCard({
               >
                 <div>
                   <div className="flex items-center justify-between gap-2 mb-2">
-                    <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-slate-100 text-xs font-bold text-slate-600">
+                    <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-slate-100 text-xs font-bold tabular-nums text-slate-600">
                       {idx + 1}
                     </span>
                     {step.isComplete ? (
                       <span className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700">
-                        <CheckCircle2 className="h-4 w-4 text-emerald-600" />
+                        <CheckCircle2 className="h-4 w-4 text-emerald-600" aria-hidden="true" />
                         Done
                       </span>
                     ) : (
-                      <span className="inline-flex items-center gap-1 text-xs font-medium text-slate-400">
-                        <Circle className="h-3.5 w-3.5" />
+                      <span className="inline-flex items-center gap-1 text-xs font-medium text-slate-500">
+                        <Circle className="h-3.5 w-3.5" aria-hidden="true" />
                         Pending
                       </span>
                     )}
@@ -172,12 +182,12 @@ export function RoleOnboardingCard({
                           step.isComplete ? "bg-emerald-100 text-emerald-700" : "bg-blue-50 text-blue-700",
                         )}
                       >
-                        <Icon className="h-4 w-4" />
+                        <Icon className="h-4 w-4" aria-hidden="true" />
                       </div>
                     )}
                     <div>
                       <h3 className="text-sm font-semibold text-slate-900 leading-snug">{step.title}</h3>
-                      <p className="mt-1 text-xs text-slate-500 leading-normal">{step.description}</p>
+                      <p className="mt-1 text-xs text-slate-600 leading-normal">{step.description}</p>
                     </div>
                   </div>
                 </div>
@@ -186,14 +196,14 @@ export function RoleOnboardingCard({
                   <Link
                     href={step.href}
                     className={cn(
-                      "inline-flex w-full items-center justify-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors",
+                      "inline-flex w-full items-center justify-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-1",
                       step.isComplete
                         ? "bg-slate-100 text-slate-700 hover:bg-slate-200"
                         : "bg-blue-600 text-white hover:bg-blue-700 shadow-xs",
                     )}
                   >
                     <span>{step.actionText}</span>
-                    <ChevronRight className="h-3.5 w-3.5" />
+                    <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
                   </Link>
                 </div>
               </div>
@@ -203,12 +213,12 @@ export function RoleOnboardingCard({
       )}
 
       {allCompleted && !collapsed && (
-        <div className="mt-4 flex items-center justify-between rounded-lg bg-emerald-50 px-4 py-2.5 text-xs text-emerald-800">
-          <span className="font-medium">All starter steps complete! Your school is running smoothly.</span>
+        <div className="mt-4 flex items-center justify-between gap-3 rounded-lg bg-emerald-50 px-4 py-2.5 text-xs text-emerald-800">
+          <span className="font-medium">Setup complete. You can dismiss this checklist.</span>
           <button
             type="button"
             onClick={handleDismiss}
-            className="font-semibold text-emerald-900 hover:underline"
+            className="shrink-0 font-semibold text-emerald-900 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-700 focus-visible:ring-offset-1 rounded"
           >
             Dismiss checklist
           </button>
