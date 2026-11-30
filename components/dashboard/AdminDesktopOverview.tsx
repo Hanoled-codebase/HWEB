@@ -500,7 +500,7 @@ export function AdminDesktopOverview({
             </div>
             <div>
               <dt className="mb-1 text-xs text-slate-600">Plan</dt>
-              <dd className="text-sm font-medium text-slate-900">{planLabel}</dd>
+              <dd className="text-sm font-medium text-slate-900">{formattedPlan}</dd>
             </div>
           </dl>
         </section>

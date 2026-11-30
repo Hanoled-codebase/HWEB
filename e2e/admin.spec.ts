@@ -39,7 +39,7 @@ test.describe("a school admin", () => {
     await expect(page.getByRole("heading", { name: "School Information" })).toBeVisible();
     await expect(page.getByText("Standard", { exact: true })).toBeVisible();
 
-    await page.getByRole("link", { name: "Edit details" }).click();
+    await page.getByRole("link", { name: "Edit school details" }).click();
     await expect(page).toHaveURL(/\/dashboard\/school\/greenfield\/settings$/);
 
     await page.getByRole("combobox", { name: "Category" }).click();
