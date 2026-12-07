@@ -30,6 +30,7 @@ export function PracticeQuizModal() {
     activePracticeLaunch,
     setActivePracticeLaunch,
     recordPracticeAnswer,
+    recordPracticeSessionComplete,
     triggerConfetti,
     pushLiveNotification,
     navigateToTab,
@@ -49,6 +50,7 @@ export function PracticeQuizModal() {
   const [verified, setVerified] = useState<PracticeVerifyResponse | null>(null);
   const [finished, setFinished] = useState(false);
   const [reloadNonce, setReloadNonce] = useState(0);
+  const [startedAtMs, setStartedAtMs] = useState<number>(() => Date.now());
 
   useEscapeKey(Boolean(activePracticeLaunch), () => setActivePracticeLaunch(null));
 
@@ -93,6 +95,7 @@ export function PracticeQuizModal() {
         setSource(data.source);
         setSessionToken(data.sessionToken);
         setQuestions(data.questions);
+        setStartedAtMs(Date.now());
       } catch (err) {
         if (controller.signal.aborted) return;
         setError(
@@ -182,13 +185,21 @@ export function PracticeQuizModal() {
     } else {
       setFinished(true);
       triggerConfetti(52);
+      const elapsedMins = Math.max(1, Math.round((Date.now() - startedAtMs) / 60_000));
+      recordPracticeSessionComplete({
+        board: activePracticeLaunch.board,
+        subject: activePracticeLaunch.subject,
+        attempted: questions.length,
+        correct: score,
+        studyMinutes: elapsedMins,
+      });
       const acc = Math.round((score / Math.max(1, questions.length)) * 100);
       pushLiveNotification({
         category: "Exams",
         icon: "check-circle-2",
         title: `${activePracticeLaunch.board} ${activePracticeLaunch.subject} Practice Done!`,
         body: `You scored ${score}/${questions.length} (${acc}%) and earned +${xpEarned} XP.`,
-        meta: "Track Record & Exam Readiness updated automatically.",
+        meta: "Saved to your live Hanoled Track Record.",
         ctaLabel: "Track Record",
         action: { type: "tab", tab: "practice", subTab: "track" },
       });

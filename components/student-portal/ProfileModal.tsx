@@ -121,29 +121,35 @@ export function ProfileModal() {
           </div>
 
           <div>
-            <p className="font-display mb-2 text-[11px] font-bold uppercase tracking-wider text-black/45">
+            <p className="font-display mb-2 text-[11px] font-bold uppercase tracking-wider text-[#171714]/60">
               Badges
             </p>
-            <div className="grid grid-cols-2 gap-2">
-              {student.badges.map((badge) => (
-                <div
-                  key={badge.name}
-                  className="flex items-center gap-2 rounded-2xl border border-black/10 bg-[#FAFAF8] p-2.5"
-                >
+            {student.badges.length > 0 ? (
+              <div className="grid grid-cols-2 gap-2">
+                {student.badges.map((badge) => (
                   <div
-                    className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-xl ${badge.bgClass} ${badge.colorClass}`}
+                    key={badge.name}
+                    className="flex items-center gap-2 rounded-2xl border border-black/10 bg-[#FAFAF8] p-2.5"
                   >
-                    <PortalIcon name={badge.icon} className="h-4 w-4" />
+                    <div
+                      className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-xl ${badge.bgClass} ${badge.colorClass}`}
+                    >
+                      <PortalIcon name={badge.icon} className="h-4 w-4" />
+                    </div>
+                    <div className="min-w-0">
+                      <p className="font-display truncate text-xs font-bold text-[#171714]">
+                        {badge.name}
+                      </p>
+                      <p className="truncate text-[10px] text-[#171714]/65">{badge.desc}</p>
+                    </div>
                   </div>
-                  <div className="min-w-0">
-                    <p className="font-display truncate text-xs font-bold text-[#171714]">
-                      {badge.name}
-                    </p>
-                    <p className="truncate text-[10px] text-black/50">{badge.desc}</p>
-                  </div>
-                </div>
-              ))}
-            </div>
+                ))}
+              </div>
+            ) : (
+              <div className="rounded-2xl border border-dashed border-[#171714]/25 bg-[#FAFAF8] p-3 text-xs font-medium text-[#171714]/70">
+                Complete 10 HQB practice questions or join a CBT challenge to earn your first badge!
+              </div>
+            )}
           </div>
 
           <div>

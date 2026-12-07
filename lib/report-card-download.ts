@@ -145,6 +145,17 @@ function saveBlob(blob: Blob, filename: string): void {
 }
 
 /**
+ * Fetches one student's report card PDF blob through the authenticated path.
+ * Suitable for inline PDF preview iframes or native Web Share file attachments.
+ */
+export async function fetchReportCardPdfBlob(options: ReportCardDownload): Promise<Blob | null> {
+  return fetchAuthenticatedPdf(
+    reportCardUrl(options),
+    "Could not load the official report card PDF. Please try again.",
+  );
+}
+
+/**
  * Downloads one student's report card PDF. Shows its own error toast; resolves
  * true only when a PDF was saved.
  */
@@ -156,6 +167,48 @@ export async function downloadReportCardPdf(options: ReportCardDownload): Promis
   if (!blob) return false;
   saveBlob(blob, reportCardFileName(options.studentName, options.term, options.resultType));
   return true;
+}
+
+/**
+ * Shares the actual official report card PDF file using the native Web Share API
+ * (mobile iOS/Android/Safari/Chrome). Falls back cleanly to downloading the PDF
+ * file on desktop browsers that do not support file sharing.
+ */
+export async function shareReportCardPdf(
+  options: ReportCardDownload,
+): Promise<"shared" | "downloaded" | "cancelled" | "failed"> {
+  const blob = await fetchAuthenticatedPdf(
+    reportCardUrl(options),
+    "Could not load the official report card PDF to share.",
+  );
+  if (!blob) return "failed";
+
+  const filename = reportCardFileName(options.studentName, options.term, options.resultType);
+  const pdfFile = new File([blob], filename, { type: "application/pdf" });
+
+  if (
+    typeof navigator !== "undefined" &&
+    typeof navigator.share === "function" &&
+    (!navigator.canShare || navigator.canShare({ files: [pdfFile] }))
+  ) {
+    try {
+      await navigator.share({
+        files: [pdfFile],
+        title: `${options.studentName} — ${options.term} Report Card`,
+        text: `Official ${options.term} (${options.academicYear}) report card PDF`,
+      });
+      return "shared";
+    } catch (err) {
+      if (err instanceof DOMException && err.name === "AbortError") {
+        return "cancelled";
+      }
+      // Fall through to PDF download if native share fails
+    }
+  }
+
+  saveBlob(blob, filename);
+  toast.info("Downloaded your official PDF — attach it anywhere to share!");
+  return "downloaded";
 }
 
 /** Opens one student's report card PDF in a new tab (the mobile-friendly path). */

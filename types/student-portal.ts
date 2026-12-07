@@ -73,10 +73,12 @@ export type PracticeSubject =
   | "Biology"
   | "English";
 
-export type ChallengeScope = "School" | "Department" | "City" | "State";
+export type ChallengeScope = "School" | "Department" | "City" | "State" | "Peer";
 export type ChallengeScopeFilter = "All" | ChallengeScope;
 export type LeaderboardTier = "JSS 1–3" | "SS 1–3";
 export type LeaderboardTierFilter = "All Levels" | LeaderboardTier;
+export type ChallengeExamBoard = ExamBoard | "MIXED";
+export type ChallengeVisibility = "invite_only" | "school" | "public";
 
 export type NotificationCategory = "Exams" | "Results" | "Challenges" | "School";
 export type NotificationFilterCategory = "All" | "Unread" | NotificationCategory;
@@ -95,6 +97,7 @@ export interface StudentBadge {
 }
 
 export interface StudentProfile {
+  id: string;
   name: string;
   firstName: string;
   initials: string;
@@ -210,10 +213,25 @@ export interface TermReportCard {
   rows: ReportCardRow[];
 }
 
+export interface ResultEditionSummary {
+  key: string;
+  title: string;
+  academicTerm: string;
+  academicYear: string;
+  resultType: "MID_TERM" | "END_OF_TERM";
+  subjectCount: number;
+  isPublished: boolean;
+  totalScore: number | null;
+  grade: string | null;
+  position: number | null;
+  updatedAt: string | null;
+}
+
 export interface OfficialAcademicsData {
   timetable: Record<WeekdayShort, TimetableSlot[]>;
   schoolScores: SchoolScore[];
   reportCards: Record<TermLabel, TermReportCard>;
+  resultEditions: ResultEditionSummary[];
   incomingExams: IncomingExam[];
   homeWeekDays: HomeWeekDay[];
   dataSource: "live" | "hybrid" | "mock";
@@ -293,12 +311,19 @@ export interface CbtLeaderboardEntry {
 
 export interface CbtChallenge {
   id: string;
+  slug?: string;
+  inviteCode?: string | null;
   title: string;
   shortName: string;
   scope: ChallengeScope;
   scopeLabel: string;
-  subject: PracticeSubject | "Humanities";
+  examBoard?: ChallengeExamBoard;
+  subject: PracticeSubject | "Humanities" | string;
+  subjects?: string[];
   tiers: string;
+  visibility?: ChallengeVisibility;
+  maxParticipants?: number;
+  durationSeconds?: number;
   startDate: string;
   dueDate: string;
   questionsCount: number;
@@ -307,6 +332,37 @@ export interface CbtChallenge {
   cardFillClass: string;
   peers: string[];
   board: CbtLeaderboardEntry[];
+  creatorName?: string | null;
+  creatorSchoolName?: string | null;
+  isCreator?: boolean;
+  isPeerRoom?: boolean;
+  status?: string;
+  hasLockedQuestions?: boolean;
+}
+
+export interface CreatePeerChallengeInput {
+  title?: string;
+  examBoard: ChallengeExamBoard;
+  subjects: string[];
+  maxParticipants: number;
+  durationSeconds: 45 | 90 | 180;
+  questionsCount: 5 | 10 | 15;
+  visibility: "invite_only" | "school";
+}
+
+export interface PeerChallengeJoinResponse {
+  sessionToken: string;
+  startedAt: number;
+  durationSeconds: number;
+  challenge: CbtChallenge;
+  questions: SanitizedQuestion[];
+}
+
+export interface PeerChallengeSubmitResponse {
+  result: CbtAttemptResult;
+  xpEarned: number;
+  profile: { xp: number; streakDays: number; level: number; nextLevelXp: number };
+  challenge: CbtChallenge;
 }
 
 export interface CbtAttemptResult {
@@ -358,6 +414,7 @@ export type NotificationAction =
   | { type: "tab"; tab: PortalTabId; subTab?: string }
   | { type: "cbtBoard"; challengeId: string }
   | { type: "challengeDetail"; challengeId: string }
+  | { type: "challengeInvite"; code: string }
   | { type: "examPrep"; examId: string }
   | { type: "profile" }
   | { type: "expand" }

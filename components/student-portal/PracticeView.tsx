@@ -14,10 +14,6 @@ import {
   Star,
   Zap,
 } from "lucide-react";
-import {
-  SYLLABUS_TOPICS,
-  WEEKLY_STUDY_DATA,
-} from "@/lib/mock/student-portal";
 import type {
   ExamBoard,
   PracticeSubTab,
@@ -44,14 +40,22 @@ export function PracticeView() {
   const searchParams = useSearchParams();
   const initialTab = resolveSubTab(searchParams.get("tab"));
 
-  const { examStrength, subjectStrength, setActivePracticeLaunch } =
-    useStudentPortal();
+  const {
+    examStrength,
+    subjectStrength,
+    weeklyStudyData,
+    totalStudyMinutes,
+    syllabusTopics,
+    setActivePracticeLaunch,
+  } = useStudentPortal();
 
   const [subTab, setSubTab] = useState<PracticeSubTab>(initialTab);
   const [selectedBoard, setSelectedBoard] = useState<ExamBoard>("WAEC");
   const [selectedSubject, setSelectedSubject] =
     useState<PracticeSubject>("Mathematics");
-  const [selectedAnalyticsDay, setSelectedAnalyticsDay] = useState<string>("Fri");
+  const [selectedAnalyticsDay, setSelectedAnalyticsDay] = useState<string>(
+    () => ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][new Date().getDay()] ?? "Mon",
+  );
 
   // Keep query param navigation responsive when deep-linking while already on Practice
   const paramTab = searchParams.get("tab");
@@ -64,8 +68,14 @@ export function PracticeView() {
   }
 
   const stats = subjectStrength[selectedSubject];
-  const mastery = Math.round((stats.correct / Math.max(1, stats.attempted)) * 100);
-  const topics = SYLLABUS_TOPICS[selectedSubject] ?? [];
+  const mastery =
+    stats.attempted > 0 ? Math.round((stats.correct / stats.attempted) * 100) : 0;
+  const topics = syllabusTopics[selectedSubject] ?? [];
+
+  const studyHrs = Math.floor(totalStudyMinutes / 60);
+  const studyRemMins = totalStudyMinutes % 60;
+  const weeklyStudyLabel =
+    studyHrs > 0 ? `${studyHrs}h ${studyRemMins}m` : `${studyRemMins}m`;
 
   const overallReadiness = Math.round(
     (examStrength.WAEC.readiness +
@@ -300,7 +310,7 @@ export function PracticeView() {
               {/* Interactive Mon-Sun Pill Bar Chart */}
               <div className="rounded-[24px] border-[1.5px] border-[#171714] bg-white p-4 shadow-sm">
                 <div className="flex h-44 items-end justify-between gap-2 pb-1 pt-8">
-                  {WEEKLY_STUDY_DATA.map((d) => {
+                  {weeklyStudyData.map((d) => {
                     const active = selectedAnalyticsDay === d.day;
                     return (
                       <button
@@ -344,7 +354,7 @@ export function PracticeView() {
                     Weekly study time
                   </p>
                   <p className="font-display mt-0.5 text-xl font-bold tabular-nums">
-                    14h 20m
+                    {weeklyStudyLabel}
                   </p>
                 </div>
 

@@ -1,6 +1,10 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { markCbtSessionConsumed, verifySessionToken } from "@/lib/hqb-server";
+import {
+  checkPortalRateLimit,
+  portalRateLimitedResponse,
+} from "@/lib/portal-rate-limit";
 import type { CbtAttemptResult } from "@/types/student-portal";
 
 const SubmitCbtSchema = z
@@ -20,6 +24,13 @@ const SubmitCbtSchema = z
   .strict();
 
 export async function POST(request: Request) {
+  const rl = checkPortalRateLimit(request, {
+    namespace: "cbt-submit",
+    limit: 20,
+    windowMs: 60_000,
+  });
+  if (!rl.allowed) return portalRateLimitedResponse(rl);
+
   let body: unknown;
   try {
     body = await request.json();
@@ -103,6 +114,6 @@ export async function POST(request: Request) {
 
   return NextResponse.json(result, {
     status: 200,
-    headers: { "Cache-Control": "no-store" },
+    headers: { "Cache-Control": "no-store", ...rl.headers },
   });
 }

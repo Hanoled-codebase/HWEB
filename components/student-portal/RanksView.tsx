@@ -1,12 +1,15 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import {
   Calendar,
   Cpu,
   Crown,
+  Link2,
   MoreHorizontal,
+  Plus,
+  Swords,
   Users,
 } from "lucide-react";
 import type {
@@ -26,9 +29,9 @@ const SUB_TABS: ReadonlyArray<{ id: RanksSubTab; label: string }> = [
 
 const SCOPES: readonly ChallengeScopeFilter[] = [
   "All",
+  "Peer",
   "School",
   "Department",
-  "City",
   "State",
 ];
 
@@ -62,6 +65,8 @@ export function RanksView() {
     selectedBoardChallengeId,
     setSelectedBoardChallengeId,
     setActiveChallengeSheetId,
+    setCreateChallengeModalOpen,
+    setActivePeerInviteCode,
     schoolRanks,
   } = useStudentPortal();
 
@@ -71,6 +76,15 @@ export function RanksView() {
   const [rankClassFilter, setRankClassFilter] = useState<string>("All School");
   const [rankSubjectFilter, setRankSubjectFilter] =
     useState<SchoolRankSubject>("Overall");
+  const [joinCodeInput, setJoinCodeInput] = useState("");
+
+  // Auto-open ChallengeLobbySheet when landing via universal /challenge/[code] link
+  const joinParam = searchParams.get("join");
+  useEffect(() => {
+    if (joinParam && joinParam.trim()) {
+      setActivePeerInviteCode(joinParam.trim().toUpperCase());
+    }
+  }, [joinParam, setActivePeerInviteCode]);
 
   // Keep query param navigation responsive when deep-linking while already on Ranks
   const paramTab = searchParams.get("tab");
@@ -86,6 +100,7 @@ export function RanksView() {
   const scopeCounts = useMemo<Record<ChallengeScopeFilter, number>>(() => {
     const counts: Record<ChallengeScopeFilter, number> = {
       All: cbtChallenges.length,
+      Peer: 0,
       School: 0,
       Department: 0,
       City: 0,
@@ -171,9 +186,72 @@ export function RanksView() {
         })}
       </div>
 
-      {/* 1. WEEKLY CBT CHALLENGE LIST */}
+      {/* 1. WEEKLY CBT CHALLENGE LIST & MULTIPLAYER ROOMS */}
       {subTab === "list" && (
         <div className="space-y-3.5">
+          {/* Challenge Friends Multiplayer Banner */}
+          <div className="rounded-[24px] border-[1.5px] border-[#171714] bg-[#C4B5FD] p-4 shadow-sm">
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+              <div className="flex items-start gap-3">
+                <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl border-[1.5px] border-[#171714] bg-[#F5C518] text-[#171714]">
+                  <Swords className="h-5 w-5" aria-hidden="true" />
+                </div>
+                <div>
+                  <h2 className="font-display text-base font-bold leading-tight text-[#171714]">
+                    Challenge Friends on WAEC, NECO &amp; JAMB
+                  </h2>
+                  <p className="mt-0.5 text-xs font-medium text-[#171714]/75">
+                    Pick subjects, set player limit (1v1 or up to 50), and share one link across Hanoled schools.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setCreateChallengeModalOpen(true)}
+                className="font-display inline-flex min-h-11 shrink-0 items-center justify-center gap-1.5 rounded-full bg-[#171714] px-4 py-2.5 text-xs font-bold text-white transition active:scale-95"
+              >
+                <Plus className="h-4 w-4 text-[#F5C518]" aria-hidden="true" />
+                <span>Create Challenge</span>
+              </button>
+            </div>
+
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                const cleaned = joinCodeInput
+                  .trim()
+                  .replace(/^.*\/challenge\//i, "")
+                  .toUpperCase();
+                if (cleaned) {
+                  setActivePeerInviteCode(cleaned);
+                  setJoinCodeInput("");
+                }
+              }}
+              className="mt-3 flex gap-2 border-t border-[#171714]/15 pt-3"
+            >
+              <div className="relative flex-1">
+                <Link2
+                  className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#171714]/60"
+                  aria-hidden="true"
+                />
+                <input
+                  type="text"
+                  value={joinCodeInput}
+                  onChange={(e) => setJoinCodeInput(e.target.value)}
+                  placeholder="Paste invite link or code (e.g. HNL-ABCD1234)"
+                  aria-label="Join challenge by invite code"
+                  className="min-h-10 w-full rounded-full border-[1.5px] border-[#171714]/30 bg-white pl-8 pr-3 text-xs font-semibold text-[#171714] placeholder:text-[#171714]/50 focus:border-[#171714] focus:outline-none"
+                />
+              </div>
+              <button
+                type="submit"
+                className="font-display min-h-10 shrink-0 rounded-full border-[1.5px] border-[#171714] bg-[#86EFAC] px-4 text-xs font-bold text-[#171714] transition active:scale-95"
+              >
+                Join Room
+              </button>
+            </form>
+          </div>
+
           <div className="no-scrollbar flex gap-2 overflow-x-auto pb-0.5">
             {SCOPES.map((sc) => {
               const active = scopeFilter === sc;
@@ -186,7 +264,7 @@ export function RanksView() {
                     active ? "bg-[#171714] text-white" : "bg-white text-[#171714]"
                   }`}
                 >
-                  <span>{sc}</span>
+                  <span>{sc === "Peer" ? "Friend Rooms" : sc}</span>
                   <span
                     className={`flex h-5 w-5 items-center justify-center rounded-full text-[10px] font-bold ${
                       active
@@ -201,86 +279,123 @@ export function RanksView() {
             })}
           </div>
 
-          <div className="space-y-3 lg:grid lg:grid-cols-2 lg:gap-4 lg:space-y-0">
-            {filteredChallenges.map((ch) => {
-              const isColored = ch.cardFillClass !== "bg-white";
-              return (
-                <button
-                  key={ch.id}
-                  type="button"
-                  onClick={() => setActiveChallengeSheetId(ch.id)}
-                  className={`portal-task-card w-full space-y-3 p-4 text-left ${ch.cardFillClass}`}
-                >
-                  <div className="flex items-start justify-between gap-2">
-                    <h3 className="font-display text-[15px] font-bold leading-snug text-[#171714]">
-                      {ch.title}
-                    </h3>
-                    <MoreHorizontal
-                      className="mt-0.5 h-4 w-4 shrink-0 text-[#171714]"
-                      aria-hidden="true"
-                    />
-                  </div>
+          {filteredChallenges.length > 0 ? (
+            <div className="space-y-3 lg:grid lg:grid-cols-2 lg:gap-4 lg:space-y-0">
+              {filteredChallenges.map((ch) => {
+                const isColored = ch.cardFillClass !== "bg-white";
+                return (
+                  <button
+                    key={ch.id}
+                    type="button"
+                    onClick={() => {
+                      if (ch.isPeerRoom && ch.inviteCode) {
+                        setActivePeerInviteCode(ch.inviteCode);
+                      } else {
+                        setActiveChallengeSheetId(ch.id);
+                      }
+                    }}
+                    className={`portal-task-card w-full space-y-3 p-4 text-left ${ch.cardFillClass}`}
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <h3 className="font-display text-[15px] font-bold leading-snug text-[#171714]">
+                        {ch.title}
+                      </h3>
+                      <MoreHorizontal
+                        className="mt-0.5 h-4 w-4 shrink-0 text-[#171714]"
+                        aria-hidden="true"
+                      />
+                    </div>
 
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <span
-                      className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold ${
-                        isColored
-                          ? "bg-[#171714] text-white"
-                          : "bg-[#FED7AA] text-[#171714]"
-                      }`}
-                    >
-                      {ch.scopeLabel}
-                    </span>
-                    <span
-                      className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold ${
-                        isColored
-                          ? "bg-white/75 text-[#171714]"
-                          : "bg-[#C4B5FD]/65 text-[#171714]"
-                      }`}
-                    >
-                      {ch.subject}
-                    </span>
-                    <span
-                      className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold ${
-                        ch.entered
-                          ? "bg-[#171714] text-[#86EFAC]"
-                          : "bg-[#BAE6FD] text-[#171714]"
-                      }`}
-                    >
-                      {ch.entered ? "Entered" : ch.tiers}
-                    </span>
-                  </div>
-
-                  <div className="flex items-center justify-between pt-1 text-[11px] font-semibold text-[#171714]/75">
-                    <span className="flex items-center gap-1">
-                      <Calendar className="h-3.5 w-3.5" aria-hidden="true" />
-                      <span>{ch.dueDate}</span>
-                    </span>
-                    <div className="flex items-center gap-2.5">
-                      <span className="flex items-center gap-1">
-                        <Users className="h-3.5 w-3.5" aria-hidden="true" />
-                        {ch.participants}
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span
+                        className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold ${
+                          isColored
+                            ? "bg-[#171714] text-white"
+                            : "bg-[#FED7AA] text-[#171714]"
+                        }`}
+                      >
+                        {ch.scopeLabel}
                       </span>
-                      <div className="flex -space-x-1.5">
-                        {ch.peers.map((p, idx) => (
-                          <span
-                            key={`${ch.id}-peer-${idx}`}
-                            className="font-display flex h-5 w-5 items-center justify-center rounded-full border border-white bg-[#171714] text-[8px] font-bold text-white"
-                          >
-                            {p}
-                          </span>
-                        ))}
+                      <span
+                        className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold ${
+                          isColored
+                            ? "bg-white/75 text-[#171714]"
+                            : "bg-[#C4B5FD]/65 text-[#171714]"
+                        }`}
+                      >
+                        {ch.examBoard ? `${ch.examBoard} • ` : ""}
+                        {ch.subjects && ch.subjects.length > 1
+                          ? `${ch.subjects.length} Subjects`
+                          : ch.subject}
+                      </span>
+                      <span
+                        className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold ${
+                          ch.entered
+                            ? "bg-[#171714] text-[#86EFAC]"
+                            : "bg-[#BAE6FD] text-[#171714]"
+                        }`}
+                      >
+                        {ch.entered
+                          ? "Joined"
+                          : ch.maxParticipants && ch.maxParticipants > 0
+                            ? `${ch.participants}/${ch.maxParticipants} Slots`
+                            : ch.tiers}
+                      </span>
+                    </div>
+
+                    <div className="flex items-center justify-between pt-1 text-[11px] font-semibold text-[#171714]/75">
+                      <span className="flex items-center gap-1">
+                        <Calendar className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>{ch.dueDate}</span>
+                      </span>
+                      <div className="flex items-center gap-2.5">
+                        <span className="flex items-center gap-1">
+                          <Users className="h-3.5 w-3.5" aria-hidden="true" />
+                          {ch.maxParticipants && ch.maxParticipants > 0
+                            ? `${ch.participants}/${ch.maxParticipants}`
+                            : ch.participants}
+                        </span>
+                        <div className="flex -space-x-1.5">
+                          {ch.peers.map((p, idx) => (
+                            <span
+                              key={`${ch.id}-peer-${idx}`}
+                              className="font-display flex h-5 w-5 items-center justify-center rounded-full border border-white bg-[#171714] text-[8px] font-bold text-white"
+                            >
+                              {p}
+                            </span>
+                          ))}
+                        </div>
                       </div>
                     </div>
-                  </div>
-                </button>
-              );
-            })}
-          </div>
+                  </button>
+                );
+              })}
+            </div>
+          ) : (
+            <div className="rounded-[24px] border-[1.5px] border-dashed border-[#171714]/35 bg-white p-7 text-center">
+              <p className="font-display text-sm font-bold text-[#171714]">
+                No challenges in this filter yet
+              </p>
+              <p className="mt-1 text-xs text-[#171714]/70">
+                Create a custom WAEC, NECO, or JAMB room above and share the link with friends.
+              </p>
+            </div>
+          )}
         </div>
       )}
 
       {/* 2. CBT LEADERBOARDS (SEPARATE FROM SCHOOL ACADEMICS) */}
+      {subTab === "boards" && !selectedChallenge && (
+        <div className="rounded-[24px] border-[1.5px] border-dashed border-[#171714]/35 bg-white p-7 text-center">
+          <p className="font-display text-sm font-bold text-[#171714]">
+            No active CBT boards yet
+          </p>
+          <p className="mt-1 text-xs text-[#171714]/70">
+            Create a friend challenge or join a weekly sprint to see live scores here.
+          </p>
+        </div>
+      )}
+
       {subTab === "boards" && selectedChallenge && (
         <div className="space-y-3.5">
           <div className="flex items-center justify-between">
@@ -492,6 +607,7 @@ export function RanksView() {
             })}
           </div>
 
+          {sortedSchoolRanks.length > 0 ? (
           <div className="grid grid-cols-1 gap-4 lg:grid-cols-12 lg:items-start">
             <div className="grid grid-cols-3 items-end gap-2 pb-1 pt-6 lg:col-span-5">
               {schoolTop3.map((st, idx) => {
@@ -592,6 +708,16 @@ export function RanksView() {
               ))}
             </div>
           </div>
+          ) : (
+            <div className="rounded-[24px] border-[1.5px] border-dashed border-[#171714]/35 bg-white p-7 text-center">
+              <p className="font-display text-sm font-bold text-[#171714]">
+                No school rankings in {rankClassFilter} yet
+              </p>
+              <p className="mt-1 text-xs text-[#171714]/70">
+                Rankings populate live as students in your school earn XP and receive published results.
+              </p>
+            </div>
+          )}
         </div>
       )}
     </div>

@@ -4,6 +4,10 @@ import {
   buildSignedPracticeSession,
   fetchHqbQuestionSet,
 } from "@/lib/hqb-server";
+import {
+  checkPortalRateLimit,
+  portalRateLimitedResponse,
+} from "@/lib/portal-rate-limit";
 
 const PracticeRequestSchema = z
   .object({
@@ -20,6 +24,13 @@ const PracticeRequestSchema = z
   .strict();
 
 export async function POST(request: Request) {
+  const rl = checkPortalRateLimit(request, {
+    namespace: "hqb-practice",
+    limit: 30,
+    windowMs: 60_000,
+  });
+  if (!rl.allowed) return portalRateLimitedResponse(rl);
+
   let body: unknown;
   try {
     body = await request.json();
@@ -55,7 +66,7 @@ export async function POST(request: Request) {
     },
     {
       status: 200,
-      headers: { "Cache-Control": "no-store" },
+      headers: { "Cache-Control": "no-store", ...rl.headers },
     }
   );
 }

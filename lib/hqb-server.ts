@@ -58,6 +58,16 @@ const HQB_BASE_URL = (
   process.env.HQB_BASE_URL || "https://hanoled-hqb.vercel.app"
 ).replace(/\/$/, "");
 const HQB_TIMEOUT_MS = 3500;
+const HQB_POOL_CACHE_TTL_MS = 30 * 60 * 1000;
+const HQB_POOL_CACHE_MAX_KEYS = 100;
+
+interface CachedHqbPool {
+  items: RawHqbQuestion[];
+  fetchedAt: number;
+}
+
+// Bounded in-Worker cache: cuts upstream Vercel HQB hits to <= 1 per 30 min per (slug, board)
+const workerHqbPoolCache = new Map<string, CachedHqbPool>();
 
 // Ephemeral fallback secret for dev/test when env secret is unset (never a hardcoded string)
 let ephemeralProcessKey: Buffer | null = null;
@@ -100,6 +110,17 @@ const SUBJECT_TO_HQB_SLUGS: Record<string, readonly string[]> = {
   biology: ["biology"],
   english: ["english", "english-language"],
   humanities: ["government", "literature-in-english", "civic-education"],
+  economics: ["economics"],
+  government: ["government"],
+  literature: ["literature-in-english"],
+  "civic education": ["civic-education"],
+  geography: ["geography"],
+  accounting: ["accounting"],
+  commerce: ["commerce"],
+  "agricultural science": ["agricultural-science"],
+  "computer studies": ["computer-studies"],
+  crs: ["christian-religious-studies-crs"],
+  irs: ["islamic-religious-studies"],
 };
 
 const CURATED_FALLBACK_BANK: readonly InternalQuestionRecord[] = [
@@ -408,29 +429,91 @@ async function fetchFromRemoteHqb(
   board: string | undefined,
   limit: number
 ): Promise<RawHqbQuestion[]> {
+  const poolLimit = Math.max(limit, 60);
+  const cacheKey = `${slug}|${board?.toLowerCase() ?? "all"}`;
+  const now = Date.now();
+  const inMemory = workerHqbPoolCache.get(cacheKey);
+  if (inMemory && now - inMemory.fetchedAt < HQB_POOL_CACHE_TTL_MS) {
+    return inMemory.items;
+  }
+
   const params = new URLSearchParams({
     subject: slug,
-    limit: String(limit),
+    limit: String(poolLimit),
   });
   if (board) {
     params.set("exam", board.toLowerCase());
   }
 
   const url = `${HQB_BASE_URL}/questions?${params.toString()}`;
+
+  // Cloudflare Edge Cache API when running inside a Worker isolate (no-op in Node/Vitest)
+  let cfCache: Cache | null = null;
+  const cacheRequest = new Request(url, { method: "GET" });
+  try {
+    const cfCaches = (globalThis as unknown as { caches?: { default?: Cache } }).caches;
+    if (cfCaches?.default) {
+      cfCache = cfCaches.default;
+      const edgeHit = await cfCache.match(cacheRequest);
+      if (edgeHit && edgeHit.ok) {
+        const edgeData: unknown = await edgeHit.json();
+        const edgeList = Array.isArray(edgeData)
+          ? (edgeData as RawHqbQuestion[])
+          : edgeData && typeof edgeData === "object" && "questions" in edgeData && Array.isArray((edgeData as { questions: unknown }).questions)
+            ? (edgeData as { questions: RawHqbQuestion[] }).questions
+            : [];
+        if (edgeList.length > 0) {
+          if (workerHqbPoolCache.size >= HQB_POOL_CACHE_MAX_KEYS) {
+            const oldest = workerHqbPoolCache.keys().next().value;
+            if (oldest) workerHqbPoolCache.delete(oldest);
+          }
+          workerHqbPoolCache.set(cacheKey, { items: edgeList, fetchedAt: now });
+          return edgeList;
+        }
+      }
+    }
+  } catch {
+    cfCache = null;
+  }
+
   const res = await fetch(url, {
     method: "GET",
     headers: { Accept: "application/json" },
     signal: AbortSignal.timeout(HQB_TIMEOUT_MS),
-    cache: "no-store",
   });
 
   if (!res.ok) return [];
+  const clonedForEdge = cfCache ? res.clone() : null;
   const data: unknown = await res.json();
-  if (Array.isArray(data)) return data as RawHqbQuestion[];
-  if (data && typeof data === "object" && "questions" in data && Array.isArray((data as { questions: unknown }).questions)) {
-    return (data as { questions: RawHqbQuestion[] }).questions;
+  const list = Array.isArray(data)
+    ? (data as RawHqbQuestion[])
+    : data && typeof data === "object" && "questions" in data && Array.isArray((data as { questions: unknown }).questions)
+      ? (data as { questions: RawHqbQuestion[] }).questions
+      : [];
+
+  if (list.length > 0) {
+    if (workerHqbPoolCache.size >= HQB_POOL_CACHE_MAX_KEYS) {
+      const oldest = workerHqbPoolCache.keys().next().value;
+      if (oldest) workerHqbPoolCache.delete(oldest);
+    }
+    workerHqbPoolCache.set(cacheKey, { items: list, fetchedAt: now });
+
+    if (cfCache && clonedForEdge) {
+      try {
+        const cacheable = new Response(clonedForEdge.body, {
+          status: 200,
+          headers: {
+            "Content-Type": "application/json",
+            "Cache-Control": "public, max-age=1800, s-maxage=3600",
+          },
+        });
+        await cfCache.put(cacheRequest, cacheable);
+      } catch {
+        // Non-blocking edge cache write failure
+      }
+    }
   }
-  return [];
+  return list;
 }
 
 function loadFromLocalHqbDisk(

@@ -1,6 +1,10 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { verifySessionToken } from "@/lib/hqb-server";
+import {
+  checkPortalRateLimit,
+  portalRateLimitedResponse,
+} from "@/lib/portal-rate-limit";
 
 const VerifyAnswerSchema = z
   .object({
@@ -11,6 +15,13 @@ const VerifyAnswerSchema = z
   .strict();
 
 export async function POST(request: Request) {
+  const rl = checkPortalRateLimit(request, {
+    namespace: "hqb-verify",
+    limit: 60,
+    windowMs: 60_000,
+  });
+  if (!rl.allowed) return portalRateLimitedResponse(rl);
+
   let body: unknown;
   try {
     body = await request.json();
@@ -64,7 +75,7 @@ export async function POST(request: Request) {
     },
     {
       status: 200,
-      headers: { "Cache-Control": "no-store" },
+      headers: { "Cache-Control": "no-store", ...rl.headers },
     }
   );
 }

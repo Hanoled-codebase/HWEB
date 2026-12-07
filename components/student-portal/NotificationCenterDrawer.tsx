@@ -14,7 +14,7 @@ import {
   SlidersHorizontal,
   X,
 } from "lucide-react";
-import { NOTIFICATION_CATEGORY_STYLES } from "@/lib/mock/student-portal";
+import { NOTIFICATION_CATEGORY_STYLES } from "@/lib/student-portal-constants";
 import type {
   NotificationFilterCategory,
   PortalNotification,
@@ -46,7 +46,7 @@ export function NotificationCenterDrawer() {
     setExpandedNotifId,
     markAllNotificationsRead,
     clearReadNotifications,
-    restoreSampleNotifications,
+    refreshPortalBootstrap,
     markNotificationRead,
     toggleNotificationRead,
     toggleNotificationPin,
@@ -399,13 +399,13 @@ export function NotificationCenterDrawer() {
               <button
                 type="button"
                 onClick={() => {
-                  restoreSampleNotifications();
+                  void refreshPortalBootstrap();
                   setCategory("All");
                 }}
-                className="font-display inline-flex items-center gap-1.5 rounded-full bg-[#171714] px-4 py-2.5 text-xs font-semibold text-white transition active:scale-95"
+                className="font-display inline-flex min-h-11 items-center gap-1.5 rounded-full bg-[#171714] px-4 py-2.5 text-xs font-semibold text-white transition active:scale-95"
               >
                 <RotateCcw className="h-3.5 w-3.5 text-[#F5C518]" aria-hidden="true" />
-                <span>Restore Sample Alerts</span>
+                <span>Refresh Alerts</span>
               </button>
             </div>
           )}
