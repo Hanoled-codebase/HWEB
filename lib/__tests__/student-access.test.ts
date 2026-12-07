@@ -25,7 +25,10 @@ describe("student-access", () => {
   });
 
   describe("isAllowedStudentSubpath", () => {
-    it("allows the 9 student-permitted subpaths", () => {
+    it("allows all student-permitted subpaths including the portal routes", () => {
+      expect(isAllowedStudentSubpath("/student/academics")).toBe(true);
+      expect(isAllowedStudentSubpath("/student/practice")).toBe(true);
+      expect(isAllowedStudentSubpath("/student/ranks")).toBe(true);
       for (const path of ALLOWED_STUDENT_SUBPATHS) {
         expect(isAllowedStudentSubpath(path)).toBe(true);
         if (path !== "") {

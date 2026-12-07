@@ -1,5 +1,5 @@
 import type { Metadata, Viewport } from "next";
-import { Poppins } from "next/font/google";
+import { Fredoka, Plus_Jakarta_Sans, Poppins } from "next/font/google";
 import "./globals.css";
 import { ToastProvider } from "@/components/ui/toast-provider";
 import { QueryProvider } from "@/components/app/QueryProvider";
@@ -15,6 +15,18 @@ const poppins = Poppins({
   subsets: ["latin"],
   weight: ["400", "500", "600", "700"],
   variable: "--font-sans",
+});
+
+const fredoka = Fredoka({
+  subsets: ["latin"],
+  weight: ["500", "600", "700"],
+  variable: "--font-display",
+});
+
+const plusJakartaSans = Plus_Jakarta_Sans({
+  subsets: ["latin"],
+  weight: ["400", "500", "600", "700", "800"],
+  variable: "--font-portal-sans",
 });
 
 export const metadata: Metadata = {
@@ -68,7 +80,7 @@ export default function RootLayout({
   return (
     <html lang="en" className="h-full antialiased" suppressHydrationWarning>
       <body
-        className={`${poppins.variable} ${poppins.className} min-h-full flex flex-col bg-slate-50 text-slate-900 font-sans`}
+        className={`${poppins.variable} ${fredoka.variable} ${plusJakartaSans.variable} ${poppins.className} min-h-full flex flex-col bg-slate-50 text-slate-900 font-sans`}
         suppressHydrationWarning
       >
         <ServiceWorkerCleanup />
