@@ -13,17 +13,25 @@ import {
 import { useRouter } from "next/navigation";
 import { useOrganization } from "@/hooks/useOrganization";
 import { useAuth } from "@/hooks/useAuth";
-import { fetchHybridOfficialAcademics } from "@/lib/student-portal-data";
+import {
+  createEmptyOfficialAcademics,
+  fetchLiveStudentPortalBootstrap,
+  persistChallengeAttempt,
+  persistChallengeEnter,
+  persistClearReadNotifications,
+  persistExamPrepToggle,
+  persistNotificationPatch,
+  persistNotificationPrefs,
+  persistNotificationsReadAll,
+  persistPracticeResult,
+  triggerLiveTestPush,
+} from "@/lib/student-portal-data";
 import {
   DEFAULT_NOTIFICATION_PREFS,
-  DEFAULT_STUDENT_PROFILE,
-  INITIAL_CBT_ARENA_DATA,
-  INITIAL_EXAM_STRENGTH,
-  INITIAL_NOTIFICATIONS,
-  INITIAL_SCHOOL_RANKS,
-  INITIAL_SUBJECT_STRENGTH,
-  MOCK_OFFICIAL_ACADEMICS,
-} from "@/lib/mock/student-portal";
+  EMPTY_EXAM_STRENGTH,
+  EMPTY_SUBJECT_STRENGTH,
+  STANDARD_SYLLABUS_TOPICS,
+} from "@/lib/student-portal-constants";
 import type {
   CbtAttemptResult,
   CbtChallenge,
@@ -40,8 +48,11 @@ import type {
   PortalTabId,
   PracticeSubject,
   SchoolRankEntry,
+  StudentBadge,
   StudentProfile,
   SubjectStrengthStat,
+  SyllabusTopic,
+  WeeklyStudyPoint,
 } from "@/types/student-portal";
 
 export interface FloatingXpEvent {
@@ -67,29 +78,43 @@ interface PushNotificationInput {
 
 interface StudentPortalContextValue {
   slug: string;
+  portalLoading: boolean;
   student: StudentProfile;
   academics: OfficialAcademicsData;
   setAcademicsData: (next: OfficialAcademicsData) => void;
+  refreshPortalBootstrap: () => Promise<void>;
 
-  // Practice & Track Record
+  // Practice & Track Record (100% live DB)
   examStrength: Record<ExamBoard, ExamStrengthStat>;
   subjectStrength: Record<PracticeSubject, SubjectStrengthStat>;
+  weeklyStudyData: WeeklyStudyPoint[];
+  totalStudyMinutes: number;
+  syllabusTopics: Record<PracticeSubject, SyllabusTopic[]>;
   recordPracticeAnswer: (params: {
     board: ExamBoard;
     subject: PracticeSubject;
     correct: boolean;
     xpDelta: number;
   }) => void;
+  recordPracticeSessionComplete: (params: {
+    board: ExamBoard;
+    subject: PracticeSubject;
+    attempted: number;
+    correct: number;
+    studyMinutes: number;
+  }) => void;
 
-  // CBT Arena (strictly separate from Official School Academics)
+  // CBT Arena & Multiplayer Challenge Rooms (100% live DB)
   cbtChallenges: CbtChallenge[];
   cbtAttempts: CbtAttemptResult[];
   selectedBoardChallengeId: string;
   setSelectedBoardChallengeId: (id: string) => void;
   enterChallenge: (challengeId: string) => void;
   recordCbtAttemptResult: (challengeId: string, result: CbtAttemptResult) => void;
+  upsertChallengeInState: (challenge: CbtChallenge) => void;
+  syncProfileFromServer: (profile: { xp: number; streakDays: number; level?: number; nextLevelXp?: number }) => void;
 
-  // School Ranks
+  // School Ranks (100% live DB)
   schoolRanks: SchoolRankEntry[];
 
   // Gamification & FX
@@ -102,7 +127,7 @@ interface StudentPortalContextValue {
   // Incoming Exams & Prep Checklist
   toggleExamChecklistItem: (examId: string, itemId: string) => void;
 
-  // Notifications & Dynamic Island
+  // Notifications & Dynamic Island (100% live DB)
   notifications: PortalNotification[];
   unreadCount: number;
   notifPrefs: NotificationPreferences;
@@ -111,7 +136,6 @@ interface StudentPortalContextValue {
   pushLiveNotification: (input: PushNotificationInput) => PortalNotification;
   markAllNotificationsRead: () => void;
   clearReadNotifications: () => void;
-  restoreSampleNotifications: () => void;
   markNotificationRead: (id: string) => void;
   toggleNotificationRead: (id: string) => void;
   toggleNotificationPin: (id: string) => void;
@@ -136,6 +160,12 @@ interface StudentPortalContextValue {
   setActivePracticeLaunch: (config: PracticeLaunchConfig | null) => void;
   activeCbtArenaChallengeId: string | null;
   setActiveCbtArenaChallengeId: (id: string | null) => void;
+  createChallengeModalOpen: boolean;
+  setCreateChallengeModalOpen: (open: boolean) => void;
+  activePeerInviteCode: string | null;
+  setActivePeerInviteCode: (code: string | null) => void;
+  activePeerPlayCode: string | null;
+  setActivePeerPlayCode: (code: string | null) => void;
   expandedNotifId: string | null;
   setExpandedNotifId: (id: string | null) => void;
 }
@@ -163,6 +193,16 @@ function safeTrimmedString(value: unknown): string {
   return typeof value === "string" ? value.trim() : "";
 }
 
+const DEFAULT_WEEKLY_STUDY: WeeklyStudyPoint[] = [
+  "Mon",
+  "Tue",
+  "Wed",
+  "Thu",
+  "Fri",
+  "Sat",
+  "Sun",
+].map((day) => ({ day, hrs: 0, pct: 8 }));
+
 export function StudentPortalProvider({
   slug,
   children,
@@ -174,149 +214,104 @@ export function StudentPortalProvider({
   const { currentOrg, currentStudent } = useOrganization();
   const { user } = useAuth();
 
-  // Derive live student identity with clean fallback to prototype defaults
-  // Note: HSMS may return classLevel.level as a number (e.g. 1) rather than a string.
+  const [portalLoading, setPortalLoading] = useState(true);
+  const [liveStudentId, setLiveStudentId] = useState<string>("");
+  const [xp, setXp] = useState<number>(0);
+  const [streak, setStreak] = useState<number>(0);
+  const [levelTitle, setLevelTitle] = useState<string>("Level 1 Scholar");
+  const [nextLevelXp, setNextLevelXp] = useState<number>(500);
+  const [badges, setBadges] = useState<StudentBadge[]>([]);
+  const [totalStudyMinutes, setTotalStudyMinutes] = useState<number>(0);
+
+  // Derive live student identity strictly from authenticated session/org (zero fake mock names)
   const baseStudent = useMemo<StudentProfile>(() => {
     const rawFirst = safeTrimmedString(currentStudent?.firstName);
     const rawLast = safeTrimmedString(currentStudent?.lastName);
     const joinedName = `${rawFirst} ${rawLast}`.trim();
-    const fullName =
-      joinedName || safeTrimmedString(user?.name) || DEFAULT_STUDENT_PROFILE.name;
-    const firstName =
-      rawFirst || fullName.split(/\s+/)[0] || DEFAULT_STUDENT_PROFILE.firstName;
-    const className =
-      safeTrimmedString(currentStudent?.classLevel?.name) ||
-      DEFAULT_STUDENT_PROFILE.classLevel;
+    const fullName = joinedName || safeTrimmedString(user?.name) || "Student";
+    const firstName = rawFirst || fullName.split(/\s+/)[0] || "Student";
+    const className = safeTrimmedString(currentStudent?.classLevel?.name) || "Student";
     const rawLevel = safeTrimmedString(currentStudent?.classLevel?.level);
-    const classShort =
-      rawLevel ||
-      className.split(" ").slice(0, 2).join(" ") ||
-      DEFAULT_STUDENT_PROFILE.classShort;
-    const schoolName =
-      safeTrimmedString(currentOrg?.name) || DEFAULT_STUDENT_PROFILE.school;
+    const classShort = rawLevel || className.split(" ").slice(0, 2).join(" ") || "Class";
+    const schoolName = safeTrimmedString(currentOrg?.name) || "Hanoled School";
 
     return {
-      ...DEFAULT_STUDENT_PROFILE,
+      id: liveStudentId || safeTrimmedString(currentStudent?.id),
       name: fullName,
       firstName,
       initials: computeInitials(fullName),
       classLevel: className,
       classShort,
       school: schoolName,
-      studentId:
-        safeTrimmedString(currentStudent?.admissionNumber) ||
-        DEFAULT_STUDENT_PROFILE.studentId,
+      city: "",
+      state: "",
+      studentId: safeTrimmedString(currentStudent?.admissionNumber) || "—",
+      streak,
+      xp,
+      nextLevelXp,
+      levelTitle,
+      badges,
     };
-  }, [currentOrg?.name, currentStudent, user?.name]);
+  }, [
+    badges,
+    currentOrg?.name,
+    currentStudent,
+    levelTitle,
+    liveStudentId,
+    nextLevelXp,
+    streak,
+    user?.name,
+    xp,
+  ]);
 
-  const [xp, setXp] = useState<number>(DEFAULT_STUDENT_PROFILE.xp);
-  const [streak] = useState<number>(DEFAULT_STUDENT_PROFILE.streak);
+  const student = baseStudent;
 
-  const student = useMemo<StudentProfile>(
-    () => ({ ...baseStudent, xp, streak }),
-    [baseStudent, xp, streak]
+  // Official School Academics state (100% live)
+  const [academics, setAcademics] = useState<OfficialAcademicsData>(() =>
+    createEmptyOfficialAcademics(),
   );
 
-  // Official School Academics state (separate from CBT Arena)
-  const [academics, setAcademics] = useState<OfficialAcademicsData>(() => ({
-    ...MOCK_OFFICIAL_ACADEMICS,
-    incomingExams: MOCK_OFFICIAL_ACADEMICS.incomingExams.map((ex) => ({
-      ...ex,
-      checklist: ex.checklist.map((item) => ({ ...item })),
-    })),
-  }));
-
-  // Hydrate hybrid Official School Academics from live Hanoled/HCBT APIs once per school
-  useEffect(() => {
-    let cancelled = false;
-    fetchHybridOfficialAcademics(slug)
-      .then((live) => {
-        if (!cancelled) {
-          setAcademics(live);
-        }
-      })
-      .catch(() => {});
-    return () => {
-      cancelled = true;
-    };
-  }, [slug]);
-
-  // Practice & Track Record state
+  // Practice & Track Record state (100% live)
   const [examStrength, setExamStrength] = useState<Record<ExamBoard, ExamStrengthStat>>(
     () => ({
-      WAEC: { ...INITIAL_EXAM_STRENGTH.WAEC },
-      NECO: { ...INITIAL_EXAM_STRENGTH.NECO },
-      JAMB: { ...INITIAL_EXAM_STRENGTH.JAMB },
-    })
+      WAEC: { ...EMPTY_EXAM_STRENGTH.WAEC },
+      NECO: { ...EMPTY_EXAM_STRENGTH.NECO },
+      JAMB: { ...EMPTY_EXAM_STRENGTH.JAMB },
+    }),
   );
   const [subjectStrength, setSubjectStrength] = useState<
     Record<PracticeSubject, SubjectStrengthStat>
   >(() => ({
-    Mathematics: { ...INITIAL_SUBJECT_STRENGTH.Mathematics },
-    Physics: { ...INITIAL_SUBJECT_STRENGTH.Physics },
-    Chemistry: { ...INITIAL_SUBJECT_STRENGTH.Chemistry },
-    Biology: { ...INITIAL_SUBJECT_STRENGTH.Biology },
-    English: { ...INITIAL_SUBJECT_STRENGTH.English },
+    Mathematics: { ...EMPTY_SUBJECT_STRENGTH.Mathematics },
+    Physics: { ...EMPTY_SUBJECT_STRENGTH.Physics },
+    Chemistry: { ...EMPTY_SUBJECT_STRENGTH.Chemistry },
+    Biology: { ...EMPTY_SUBJECT_STRENGTH.Biology },
+    English: { ...EMPTY_SUBJECT_STRENGTH.English },
+  }));
+  const [weeklyStudyData, setWeeklyStudyData] =
+    useState<WeeklyStudyPoint[]>(DEFAULT_WEEKLY_STUDY);
+  const [syllabusTopics, setSyllabusTopics] = useState<
+    Record<PracticeSubject, SyllabusTopic[]>
+  >(() => ({
+    Mathematics: STANDARD_SYLLABUS_TOPICS.Mathematics.map((t) => ({ ...t })),
+    Physics: STANDARD_SYLLABUS_TOPICS.Physics.map((t) => ({ ...t })),
+    Chemistry: STANDARD_SYLLABUS_TOPICS.Chemistry.map((t) => ({ ...t })),
+    Biology: STANDARD_SYLLABUS_TOPICS.Biology.map((t) => ({ ...t })),
+    English: STANDARD_SYLLABUS_TOPICS.English.map((t) => ({ ...t })),
   }));
 
-  // CBT Arena state (strictly separate from Official School Academics)
-  const [rawCbtChallenges, setCbtChallenges] = useState<CbtChallenge[]>(() =>
-    INITIAL_CBT_ARENA_DATA.cbtChallenges.map((c) => ({
-      ...c,
-      board: c.board.map((entry) => ({ ...entry })),
-    }))
-  );
+  // CBT Arena & Multiplayer Rooms state (100% live)
+  const [rawCbtChallenges, setCbtChallenges] = useState<CbtChallenge[]>([]);
   const [cbtAttempts, setCbtAttempts] = useState<CbtAttemptResult[]>([]);
-  const [selectedBoardChallengeId, setSelectedBoardChallengeId] = useState<string>(
-    INITIAL_CBT_ARENA_DATA.cbtChallenges[0]?.id ?? "ch-ogun-math"
-  );
+  const [selectedBoardChallengeId, setSelectedBoardChallengeId] = useState<string>("");
 
-  // School Ranks
-  const [rawSchoolRanks, setSchoolRanks] = useState<SchoolRankEntry[]>(() =>
-    INITIAL_SCHOOL_RANKS.map((entry) => ({ ...entry, scores: { ...entry.scores } }))
-  );
+  // School Ranks (100% live)
+  const [rawSchoolRanks, setSchoolRanks] = useState<SchoolRankEntry[]>([]);
 
-  // Project live authenticated identity onto "isMe" rows without cascading effects
-  const cbtChallenges = useMemo<CbtChallenge[]>(
-    () =>
-      rawCbtChallenges.map((ch) => ({
-        ...ch,
-        board: ch.board.map((entry) =>
-          entry.isMe
-            ? {
-                ...entry,
-                name: baseStudent.name,
-                initials: baseStudent.initials,
-                school: baseStudent.school,
-                classBadge: baseStudent.classShort,
-              }
-            : entry
-        ),
-      })),
-    [baseStudent.classShort, baseStudent.initials, baseStudent.name, baseStudent.school, rawCbtChallenges]
-  );
-
-  const schoolRanks = useMemo<SchoolRankEntry[]>(
-    () =>
-      rawSchoolRanks.map((entry) =>
-        entry.isMe
-          ? {
-              ...entry,
-              name: baseStudent.name,
-              initials: baseStudent.initials,
-              classLevel: baseStudent.classShort,
-            }
-          : entry
-      ),
-    [baseStudent.classShort, baseStudent.initials, baseStudent.name, rawSchoolRanks]
-  );
-
-  // Notifications & Dynamic Island
-  const [notifications, setNotifications] = useState<PortalNotification[]>(() =>
-    INITIAL_NOTIFICATIONS.map((n) => ({ ...n }))
-  );
+  // Notifications & Dynamic Island (100% live)
+  const [notifications, setNotifications] = useState<PortalNotification[]>([]);
   const [notifPrefs, setNotifPrefs] = useState<NotificationPreferences>(
-    DEFAULT_NOTIFICATION_PREFS
+    DEFAULT_NOTIFICATION_PREFS,
   );
   const [dynamicIslandItem, setDynamicIslandItem] = useState<PortalNotification | null>(null);
   const islandTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -338,9 +333,68 @@ export function StudentPortalProvider({
   const [activePracticeLaunch, setActivePracticeLaunch] =
     useState<PracticeLaunchConfig | null>(null);
   const [activeCbtArenaChallengeId, setActiveCbtArenaChallengeId] = useState<string | null>(
-    null
+    null,
   );
+  const [createChallengeModalOpen, setCreateChallengeModalOpen] = useState(false);
+  const [activePeerInviteCode, setActivePeerInviteCode] = useState<string | null>(null);
+  const [activePeerPlayCode, setActivePeerPlayCode] = useState<string | null>(null);
   const [expandedNotifId, setExpandedNotifId] = useState<string | null>(null);
+
+  const applyHydrationBundle = useCallback(
+    (bundle: Awaited<ReturnType<typeof fetchLiveStudentPortalBootstrap>>) => {
+      if (bundle.studentId) setLiveStudentId(bundle.studentId);
+      setXp(bundle.xp);
+      setStreak(bundle.streakDays);
+      setLevelTitle(bundle.levelTitle);
+      setNextLevelXp(bundle.nextLevelXp);
+      setTotalStudyMinutes(bundle.totalStudyMinutes);
+      setBadges(bundle.badges);
+      setNotifPrefs(bundle.notifPrefs);
+      setAcademics(bundle.academics);
+      setExamStrength(bundle.examStrength);
+      setSubjectStrength(bundle.subjectStrength);
+      setWeeklyStudyData(bundle.weeklyStudyData);
+      setSyllabusTopics(bundle.syllabusTopics);
+      setCbtChallenges(bundle.cbtChallenges);
+      setSelectedBoardChallengeId((prev) =>
+        prev && bundle.cbtChallenges.some((c) => c.id === prev)
+          ? prev
+          : bundle.cbtChallenges[0]?.id ?? "",
+      );
+      setSchoolRanks(bundle.schoolRanks);
+      setNotifications(bundle.notifications);
+    },
+    [],
+  );
+
+  const refreshPortalBootstrap = useCallback(async () => {
+    if (!slug) return;
+    try {
+      const bundle = await fetchLiveStudentPortalBootstrap(slug, { forceRefresh: true });
+      applyHydrationBundle(bundle);
+    } catch {
+      // Keep current state on transient network failure
+    }
+  }, [applyHydrationBundle, slug]);
+
+  // Single batched live hydrate on mount / school switch
+  useEffect(() => {
+    if (!slug) return;
+    let cancelled = false;
+    fetchLiveStudentPortalBootstrap(slug)
+      .then((bundle) => {
+        if (!cancelled) {
+          applyHydrationBundle(bundle);
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (!cancelled) setPortalLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [applyHydrationBundle, slug]);
 
   useEffect(() => {
     return () => {
@@ -348,9 +402,49 @@ export function StudentPortalProvider({
     };
   }, []);
 
+  const cbtChallenges = useMemo<CbtChallenge[]>(
+    () =>
+      rawCbtChallenges.map((ch) => ({
+        ...ch,
+        board: ch.board.map((entry) =>
+          entry.isMe
+            ? {
+                ...entry,
+                name: baseStudent.name,
+                initials: baseStudent.initials,
+                school: baseStudent.school,
+                classBadge: baseStudent.classShort,
+              }
+            : entry,
+        ),
+      })),
+    [
+      baseStudent.classShort,
+      baseStudent.initials,
+      baseStudent.name,
+      baseStudent.school,
+      rawCbtChallenges,
+    ],
+  );
+
+  const schoolRanks = useMemo<SchoolRankEntry[]>(
+    () =>
+      rawSchoolRanks.map((entry) =>
+        entry.isMe
+          ? {
+              ...entry,
+              name: baseStudent.name,
+              initials: baseStudent.initials,
+              classLevel: baseStudent.classShort,
+            }
+          : entry,
+      ),
+    [baseStudent.classShort, baseStudent.initials, baseStudent.name, rawSchoolRanks],
+  );
+
   const unreadCount = useMemo(
     () => notifications.reduce((acc, item) => (item.unread ? acc + 1 : acc), 0),
-    [notifications]
+    [notifications],
   );
 
   const triggerConfetti = useCallback((count = 42) => {
@@ -365,6 +459,25 @@ export function StudentPortalProvider({
     }, 1100);
   }, []);
 
+  const syncProfileFromServer = useCallback(
+    (profile: { xp: number; streakDays: number; level?: number; nextLevelXp?: number }) => {
+      setXp(profile.xp);
+      setStreak(profile.streakDays);
+      if (typeof profile.level === "number") {
+        setLevelTitle(`Level ${profile.level} Scholar`);
+      }
+      if (typeof profile.nextLevelXp === "number") {
+        setNextLevelXp(profile.nextLevelXp);
+      }
+      setSchoolRanks((ranks) =>
+        ranks.map((entry) =>
+          entry.isMe ? { ...entry, streak: profile.streakDays, scores: { ...entry.scores, Overall: profile.xp } } : entry,
+        ),
+      );
+    },
+    [],
+  );
+
   const awardXp = useCallback(
     (amount: number, opts?: { showPopup?: boolean; confettiCount?: number }) => {
       if (amount <= 0) return;
@@ -374,8 +487,8 @@ export function StudentPortalProvider({
           ranks.map((entry) =>
             entry.isMe
               ? { ...entry, scores: { ...entry.scores, Overall: nextXp } }
-              : entry
-          )
+              : entry,
+          ),
         );
         return nextXp;
       });
@@ -386,7 +499,7 @@ export function StudentPortalProvider({
         triggerConfetti(opts.confettiCount);
       }
     },
-    [showFloatingXp, triggerConfetti]
+    [showFloatingXp, triggerConfetti],
   );
 
   const dismissDynamicIsland = useCallback(() => {
@@ -428,7 +541,7 @@ export function StudentPortalProvider({
 
       return item;
     },
-    [baseStudent.school, notifPrefs.quietHours]
+    [baseStudent.school, notifPrefs.quietHours],
   );
 
   const navigateToTab = useCallback(
@@ -436,8 +549,18 @@ export function StudentPortalProvider({
       setNotifDrawerOpen(false);
       router.push(buildTabHref(slug, tab, subTab));
     },
-    [router, slug]
+    [router, slug],
   );
+
+  const upsertChallengeInState = useCallback((challenge: CbtChallenge) => {
+    setCbtChallenges((prev) => {
+      const exists = prev.some((c) => c.id === challenge.id);
+      if (exists) {
+        return prev.map((c) => (c.id === challenge.id ? challenge : c));
+      }
+      return [challenge, ...prev];
+    });
+  }, []);
 
   const recordPracticeAnswer = useCallback(
     ({
@@ -460,6 +583,7 @@ export function StudentPortalProvider({
             ...cur,
             attempted: cur.attempted + 1,
             correct: cur.correct + (correct ? 1 : 0),
+            mcqs: cur.mcqs + 1,
           },
         };
       });
@@ -475,37 +599,78 @@ export function StudentPortalProvider({
             ...cur,
             attempted: nextAttempted,
             correct: nextCorrect,
-            readiness: Math.min(99, Math.round((nextCorrect / nextAttempted) * 100)),
+            readiness: Math.min(100, Math.round((nextCorrect / nextAttempted) * 100)),
           },
         };
       });
 
       if (correct && xpDelta > 0) {
-        awardXp(xpDelta, { showPopup: true, confettiCount: 28 });
+        awardXp(xpDelta, { showPopup: true, confettiCount: 24 });
       }
     },
-    [awardXp]
+    [awardXp],
   );
 
-  const enterChallenge = useCallback((challengeId: string) => {
-    setCbtChallenges((prev) =>
-      prev.map((ch) =>
-        ch.id === challengeId && !ch.entered
-          ? { ...ch, entered: true, participants: ch.participants + 1 }
-          : ch
-      )
-    );
-  }, []);
+  const recordPracticeSessionComplete = useCallback(
+    ({
+      board,
+      subject,
+      attempted,
+      correct,
+      studyMinutes,
+    }: {
+      board: ExamBoard;
+      subject: PracticeSubject;
+      attempted: number;
+      correct: number;
+      studyMinutes: number;
+    }) => {
+      setTotalStudyMinutes((m) => m + Math.max(1, studyMinutes));
+      void persistPracticeResult(slug, {
+        board,
+        subject,
+        attempted,
+        correct,
+        studyMinutes: Math.max(1, studyMinutes),
+        completedSession: true,
+      }).then((saved) => {
+        if (saved?.profile) {
+          syncProfileFromServer(saved.profile);
+        }
+      });
+    },
+    [slug, syncProfileFromServer],
+  );
+
+  const enterChallenge = useCallback(
+    (challengeId: string) => {
+      setCbtChallenges((prev) =>
+        prev.map((ch) =>
+          ch.id === challengeId && !ch.entered
+            ? { ...ch, entered: true, participants: ch.participants + 1 }
+            : ch,
+        ),
+      );
+      void persistChallengeEnter(slug, challengeId).then((updated) => {
+        if (updated) upsertChallengeInState(updated);
+      });
+    },
+    [slug, upsertChallengeInState],
+  );
 
   const recordCbtAttemptResult = useCallback(
     (challengeId: string, result: CbtAttemptResult) => {
       setCbtAttempts((prev) => [result, ...prev]);
 
       let shortName = "CBT Challenge";
+      let challengeSubject: string | undefined;
+      let challengeBoard: CbtChallenge["examBoard"];
       setCbtChallenges((prev) =>
         prev.map((ch) => {
           if (ch.id !== challengeId) return ch;
           shortName = ch.shortName;
+          challengeSubject = ch.subject;
+          challengeBoard = ch.examBoard;
           const hasMe = ch.board.some((entry) => entry.isMe);
           const nextBoard = hasMe
             ? ch.board.map((entry) =>
@@ -516,7 +681,7 @@ export function StudentPortalProvider({
                       acc: result.accuracy,
                       speed: result.avgSpeed,
                     }
-                  : entry
+                  : entry,
               )
             : [
                 ...ch.board,
@@ -542,7 +707,7 @@ export function StudentPortalProvider({
             entered: true,
             board: nextBoard,
           };
-        })
+        }),
       );
 
       awardXp(40, { showPopup: true, confettiCount: 55 });
@@ -555,8 +720,30 @@ export function StudentPortalProvider({
         ctaLabel: "View Board",
         action: { type: "cbtBoard", challengeId },
       });
+
+      void persistChallengeAttempt(slug, challengeId, {
+        pts: result.totalPts,
+        correct: result.correctCount,
+        total: result.totalQuestions,
+        avgSpeed: result.avgSpeed,
+        subject: challengeSubject,
+        examBoard: challengeBoard,
+      }).then((saved) => {
+        if (saved?.challenge) upsertChallengeInState(saved.challenge);
+        if (saved?.profile) syncProfileFromServer(saved.profile);
+      });
     },
-    [awardXp, baseStudent.classShort, baseStudent.initials, baseStudent.name, baseStudent.school, pushLiveNotification]
+    [
+      awardXp,
+      baseStudent.classShort,
+      baseStudent.initials,
+      baseStudent.name,
+      baseStudent.school,
+      pushLiveNotification,
+      slug,
+      syncProfileFromServer,
+      upsertChallengeInState,
+    ],
   );
 
   const toggleExamChecklistItem = useCallback(
@@ -581,74 +768,144 @@ export function StudentPortalProvider({
         }),
       }));
 
-      if (becameDone && toggledExam) {
+      if (toggledExam) {
         const ex = toggledExam as IncomingExam;
-        awardXp(15, { showPopup: true, confettiCount: 22 });
-        pushLiveNotification({
-          category: "Exams",
-          icon: "check-square",
-          title: "Exam Prep Completed (+15 XP)",
-          body: `Checked off "${toggledText}" for ${ex.title}.`,
-          meta: `${ex.board} • ${ex.date} at ${ex.venue}`,
-          ctaLabel: "Open Prep",
-          action: { type: "examPrep", examId: ex.id },
+        void persistExamPrepToggle(slug, {
+          examRefId: ex.id,
+          itemKey: itemId,
+          title: toggledText,
+          done: becameDone,
+        }).then((saved) => {
+          if (saved) {
+            if (saved.xpEarned > 0) {
+              showFloatingXp(`+${saved.xpEarned} XP`);
+              triggerConfetti(22);
+            }
+            setXp(saved.xp);
+            setStreak(saved.streakDays);
+          }
         });
+
+        if (becameDone) {
+          pushLiveNotification({
+            category: "Exams",
+            icon: "check-square",
+            title: "Exam Prep Updated",
+            body: `Checked off "${toggledText}" for ${ex.title}.`,
+            meta: `${ex.board} • ${ex.date} at ${ex.venue}`,
+            ctaLabel: "Open Prep",
+            action: { type: "examPrep", examId: ex.id },
+          });
+        }
       }
     },
-    [awardXp, pushLiveNotification]
+    [pushLiveNotification, showFloatingXp, slug, triggerConfetti],
   );
 
   const markAllNotificationsRead = useCallback(() => {
     setNotifications((prev) => prev.map((n) => (n.unread ? { ...n, unread: false } : n)));
-  }, []);
+    void persistNotificationsReadAll(slug);
+  }, [slug]);
 
   const clearReadNotifications = useCallback(() => {
     setNotifications((prev) => prev.filter((n) => n.unread || n.pinned));
-  }, []);
+    void persistClearReadNotifications(slug);
+  }, [slug]);
 
-  const restoreSampleNotifications = useCallback(() => {
-    setNotifications(INITIAL_NOTIFICATIONS.map((n) => ({ ...n })));
-  }, []);
+  const markNotificationRead = useCallback(
+    (id: string) => {
+      setNotifications((prev) =>
+        prev.map((n) => (n.id === id && n.unread ? { ...n, unread: false } : n)),
+      );
+      if (!id.startsWith("n-")) {
+        void persistNotificationPatch(slug, id, { unread: false });
+      }
+    },
+    [slug],
+  );
 
-  const markNotificationRead = useCallback((id: string) => {
-    setNotifications((prev) =>
-      prev.map((n) => (n.id === id && n.unread ? { ...n, unread: false } : n))
-    );
-  }, []);
+  const toggleNotificationRead = useCallback(
+    (id: string) => {
+      let nextUnread = false;
+      setNotifications((prev) =>
+        prev.map((n) => {
+          if (n.id !== id) return n;
+          nextUnread = !n.unread;
+          return { ...n, unread: nextUnread };
+        }),
+      );
+      if (!id.startsWith("n-")) {
+        void persistNotificationPatch(slug, id, { unread: nextUnread });
+      }
+    },
+    [slug],
+  );
 
-  const toggleNotificationRead = useCallback((id: string) => {
-    setNotifications((prev) =>
-      prev.map((n) => (n.id === id ? { ...n, unread: !n.unread } : n))
-    );
-  }, []);
+  const toggleNotificationPin = useCallback(
+    (id: string) => {
+      let nextPinned = false;
+      setNotifications((prev) =>
+        prev.map((n) => {
+          if (n.id !== id) return n;
+          nextPinned = !n.pinned;
+          return { ...n, pinned: nextPinned };
+        }),
+      );
+      if (!id.startsWith("n-")) {
+        void persistNotificationPatch(slug, id, { pinned: nextPinned });
+      }
+    },
+    [slug],
+  );
 
-  const toggleNotificationPin = useCallback((id: string) => {
-    setNotifications((prev) =>
-      prev.map((n) => (n.id === id ? { ...n, pinned: !n.pinned } : n))
-    );
-  }, []);
+  const dismissNotification = useCallback(
+    (id: string) => {
+      setNotifications((prev) => prev.filter((n) => n.id !== id));
+      setExpandedNotifId((prev) => (prev === id ? null : prev));
+      if (!id.startsWith("n-")) {
+        void persistNotificationPatch(slug, id, { dismissed: true });
+      }
+    },
+    [slug],
+  );
 
-  const dismissNotification = useCallback((id: string) => {
-    setNotifications((prev) => prev.filter((n) => n.id !== id));
-    setExpandedNotifId((prev) => (prev === id ? null : prev));
-  }, []);
-
-  const toggleNotificationPref = useCallback((key: keyof NotificationPreferences) => {
-    setNotifPrefs((prev) => ({ ...prev, [key]: !prev[key] }));
-  }, []);
+  const toggleNotificationPref = useCallback(
+    (key: keyof NotificationPreferences) => {
+      setNotifPrefs((prev) => {
+        const nextVal = !prev[key];
+        void persistNotificationPrefs(slug, { [key]: nextVal });
+        return { ...prev, [key]: nextVal };
+      });
+    },
+    [slug],
+  );
 
   const sendTestPushAlert = useCallback(() => {
     setNotifPrefsOpen(false);
-    pushLiveNotification({
-      category: "Challenges",
-      icon: "zap",
-      title: "Live Test Alert: Ogun State Math Sprint!",
-      body: "Bonus 2x XP window is active for the next 30 minutes.",
-      meta: `Triggered from Notification Preferences • ${baseStudent.school}`,
-      ctaLabel: "Open Arena",
-      action: { type: "cbtBoard", challengeId: "ch-ogun-math" },
+    void triggerLiveTestPush(slug).then((serverNotif) => {
+      if (serverNotif) {
+        setNotifications((prev) => [serverNotif, ...prev]);
+        if (!notifPrefs.quietHours) {
+          if (islandTimerRef.current) clearTimeout(islandTimerRef.current);
+          setDynamicIslandItem(serverNotif);
+          islandTimerRef.current = setTimeout(() => {
+            setDynamicIslandItem(null);
+            islandTimerRef.current = null;
+          }, 4200);
+        }
+      } else {
+        pushLiveNotification({
+          category: "Challenges",
+          icon: "zap",
+          title: "Live push alerts active",
+          body: "You will get updates when friends join your challenges or school results publish.",
+          meta: `Verified • ${baseStudent.school}`,
+          ctaLabel: "View Challenges",
+          action: { type: "tab", tab: "ranks", subTab: "list" },
+        });
+      }
     });
-  }, [baseStudent.school, pushLiveNotification]);
+  }, [baseStudent.school, notifPrefs.quietHours, pushLiveNotification, slug]);
 
   const executeNotificationAction = useCallback(
     (notifId: string) => {
@@ -677,6 +934,8 @@ export function StudentPortalProvider({
       } else if (act.type === "challengeDetail") {
         navigateToTab("ranks", "list");
         setTimeout(() => setActiveChallengeSheetId(act.challengeId), 120);
+      } else if (act.type === "challengeInvite") {
+        setActivePeerInviteCode(act.code);
       } else if (act.type === "examPrep") {
         navigateToTab("home");
         setTimeout(() => setActiveExamModalId(act.examId), 120);
@@ -684,24 +943,32 @@ export function StudentPortalProvider({
         setProfileOpen(true);
       }
     },
-    [dismissDynamicIsland, markNotificationRead, navigateToTab, notifications]
+    [dismissDynamicIsland, markNotificationRead, navigateToTab, notifications],
   );
 
   const value = useMemo<StudentPortalContextValue>(
     () => ({
       slug,
+      portalLoading,
       student,
       academics,
       setAcademicsData: setAcademics,
+      refreshPortalBootstrap,
       examStrength,
       subjectStrength,
+      weeklyStudyData,
+      totalStudyMinutes,
+      syllabusTopics,
       recordPracticeAnswer,
+      recordPracticeSessionComplete,
       cbtChallenges,
       cbtAttempts,
       selectedBoardChallengeId,
       setSelectedBoardChallengeId,
       enterChallenge,
       recordCbtAttemptResult,
+      upsertChallengeInState,
+      syncProfileFromServer,
       schoolRanks,
       awardXp,
       confettiTrigger,
@@ -717,7 +984,6 @@ export function StudentPortalProvider({
       pushLiveNotification,
       markAllNotificationsRead,
       clearReadNotifications,
-      restoreSampleNotifications,
       markNotificationRead,
       toggleNotificationRead,
       toggleNotificationPin,
@@ -740,6 +1006,12 @@ export function StudentPortalProvider({
       setActivePracticeLaunch,
       activeCbtArenaChallengeId,
       setActiveCbtArenaChallengeId,
+      createChallengeModalOpen,
+      setCreateChallengeModalOpen,
+      activePeerInviteCode,
+      setActivePeerInviteCode,
+      activePeerPlayCode,
+      setActivePeerPlayCode,
       expandedNotifId,
       setExpandedNotifId,
     }),
@@ -748,12 +1020,15 @@ export function StudentPortalProvider({
       activeCbtArenaChallengeId,
       activeChallengeSheetId,
       activeExamModalId,
+      activePeerInviteCode,
+      activePeerPlayCode,
       activePracticeLaunch,
       awardXp,
       cbtAttempts,
       cbtChallenges,
       clearReadNotifications,
       confettiTrigger,
+      createChallengeModalOpen,
       dismissDynamicIsland,
       dismissNotification,
       dynamicIslandItem,
@@ -769,11 +1044,13 @@ export function StudentPortalProvider({
       notifPrefs,
       notifPrefsOpen,
       notifications,
+      portalLoading,
       profileOpen,
       pushLiveNotification,
       recordCbtAttemptResult,
       recordPracticeAnswer,
-      restoreSampleNotifications,
+      recordPracticeSessionComplete,
+      refreshPortalBootstrap,
       schoolRanks,
       selectedBoardChallengeId,
       sendTestPushAlert,
@@ -781,13 +1058,18 @@ export function StudentPortalProvider({
       slug,
       student,
       subjectStrength,
+      syllabusTopics,
+      syncProfileFromServer,
       toggleExamChecklistItem,
       toggleNotificationPin,
       toggleNotificationPref,
       toggleNotificationRead,
+      totalStudyMinutes,
       triggerConfetti,
       unreadCount,
-    ]
+      upsertChallengeInState,
+      weeklyStudyData,
+    ],
   );
 
   return (

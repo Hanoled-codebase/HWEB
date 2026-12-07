@@ -1,6 +1,6 @@
 "use client";
 
-import { NOTIFICATION_CATEGORY_STYLES } from "@/lib/mock/student-portal";
+import { NOTIFICATION_CATEGORY_STYLES } from "@/lib/student-portal-constants";
 import { PortalIcon } from "./PortalIcon";
 import { useStudentPortal } from "./StudentPortalProvider";
 

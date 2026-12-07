@@ -8,7 +8,9 @@ import { StudentRouteGuard } from "@/components/dashboard/StudentRouteGuard";
 import type { PortalIconName, PortalTabId } from "@/types/student-portal";
 import { CbtArenaModal } from "./CbtArenaModal";
 import { ChallengeDetailSheet } from "./ChallengeDetailSheet";
+import { ChallengeLobbySheet } from "./ChallengeLobbySheet";
 import { ConfettiOverlay } from "./ConfettiOverlay";
+import { CreateChallengeModal } from "./CreateChallengeModal";
 import { DynamicIslandToast } from "./DynamicIslandToast";
 import { ExamChecklistModal } from "./ExamChecklistModal";
 import { NotificationCenterDrawer } from "./NotificationCenterDrawer";
@@ -255,6 +257,8 @@ export function StudentPortalShell({
       <ExamChecklistModal />
       <PracticeQuizModal />
       <ChallengeDetailSheet />
+      <CreateChallengeModal />
+      <ChallengeLobbySheet />
       <CbtArenaModal />
       <NotificationCenterDrawer />
       <NotificationPrefsModal />

@@ -2,7 +2,15 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AlertCircle, Loader2, RotateCcw, Trophy, X } from "lucide-react";
-import type { CbtAttemptResult, SanitizedQuestion } from "@/types/student-portal";
+import {
+  joinPeerChallengeByCode,
+  submitPeerChallengeByCode,
+} from "@/lib/student-portal-data";
+import type {
+  CbtAttemptResult,
+  CbtChallenge,
+  SanitizedQuestion,
+} from "@/types/student-portal";
 import { CbtArenaTimer } from "./CbtArenaTimer";
 import { useStudentPortal } from "./StudentPortalProvider";
 import { useEscapeKey } from "./useEscapeKey";
@@ -25,17 +33,31 @@ const LETTERS = ["A", "B", "C", "D", "E"] as const;
 
 export function CbtArenaModal() {
   const {
+    slug,
     cbtChallenges,
     activeCbtArenaChallengeId,
     setActiveCbtArenaChallengeId,
+    activePeerPlayCode,
+    setActivePeerPlayCode,
+    setActivePeerInviteCode,
     setSelectedBoardChallengeId,
     recordCbtAttemptResult,
+    upsertChallengeInState,
+    syncProfileFromServer,
+    triggerConfetti,
+    showFloatingXp,
+    pushLiveNotification,
     navigateToTab,
   } = useStudentPortal();
 
-  const challenge = activeCbtArenaChallengeId
+  const isPeerMode = Boolean(activePeerPlayCode);
+  const weeklyChallenge = activeCbtArenaChallengeId
     ? cbtChallenges.find((c) => c.id === activeCbtArenaChallengeId) ?? null
     : null;
+
+  const [peerChallenge, setPeerChallenge] = useState<CbtChallenge | null>(null);
+  const activeChallenge = isPeerMode ? peerChallenge : weeklyChallenge;
+  const isOpen = Boolean(activePeerPlayCode || weeklyChallenge);
 
   const [loading, setLoading] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -52,14 +74,47 @@ export function CbtArenaModal() {
   const submittedRef = useRef(false);
   const sessionTokenRef = useRef("");
 
+  const close = useCallback(() => {
+    setActiveCbtArenaChallengeId(null);
+    setActivePeerPlayCode(null);
+    setPeerChallenge(null);
+  }, [setActiveCbtArenaChallengeId, setActivePeerPlayCode]);
+
   const submitAnswers = useCallback(
     async (collected: AnswerSelection[]) => {
-      if (submittedRef.current || !sessionTokenRef.current || !challenge) return;
+      if (submittedRef.current || !sessionTokenRef.current) return;
       submittedRef.current = true;
       setSubmitting(true);
       setError(null);
 
       try {
+        if (activePeerPlayCode) {
+          const submitted = await submitPeerChallengeByCode(slug, activePeerPlayCode, {
+            sessionToken: sessionTokenRef.current,
+            answers: collected,
+          });
+          setResult(submitted.result);
+          setPeerChallenge(submitted.challenge);
+          upsertChallengeInState(submitted.challenge);
+          syncProfileFromServer(submitted.profile);
+          if (submitted.xpEarned > 0) {
+            showFloatingXp(`+${submitted.xpEarned} XP`);
+          }
+          triggerConfetti(55);
+          pushLiveNotification({
+            category: "Challenges",
+            icon: "trophy",
+            title: `${submitted.challenge.shortName}: ${submitted.result.totalPts} pts`,
+            body: `You scored ${submitted.result.correctCount}/${submitted.result.totalQuestions} (${submitted.result.accuracy}%) in the multiplayer room!`,
+            meta: `Room ${activePeerPlayCode} • +${submitted.xpEarned} XP`,
+            ctaLabel: "Open Room",
+            action: { type: "challengeInvite", code: activePeerPlayCode },
+          });
+          return;
+        }
+
+        if (!weeklyChallenge) return;
+
         const res = await fetch("/api/student-portal/cbt/submit", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -71,34 +126,47 @@ export function CbtArenaModal() {
         });
 
         if (!res.ok) {
-          throw new Error("Could not submit CBT round to server.");
+          throw new Error(
+            res.status === 429
+              ? "Too many submissions right now. Please wait a few seconds."
+              : "Could not submit CBT round to server.",
+          );
         }
 
         const graded = (await res.json()) as CbtAttemptResult;
         setResult(graded);
-        recordCbtAttemptResult(challenge.id, graded);
+        recordCbtAttemptResult(weeklyChallenge.id, graded);
       } catch (err) {
         submittedRef.current = false;
         setError(
           err instanceof Error
             ? err.message
-            : "Submission failed. Please retry."
+            : "Submission failed. Please retry.",
         );
       } finally {
         setSubmitting(false);
       }
     },
-    [challenge, recordCbtAttemptResult]
+    [
+      activePeerPlayCode,
+      pushLiveNotification,
+      recordCbtAttemptResult,
+      showFloatingXp,
+      slug,
+      syncProfileFromServer,
+      triggerConfetti,
+      upsertChallengeInState,
+      weeklyChallenge,
+    ],
   );
 
   useEffect(() => {
-    if (!challenge) return;
+    if (!activePeerPlayCode && !weeklyChallenge) return;
 
     const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 10_000);
+    const timeoutId = setTimeout(() => controller.abort(), 12_000);
 
     async function startRound() {
-      if (!challenge) return;
       setLoading(true);
       setSubmitting(false);
       setError(null);
@@ -111,17 +179,50 @@ export function CbtArenaModal() {
       submittedRef.current = false;
 
       try {
+        if (activePeerPlayCode) {
+          const joined = await joinPeerChallengeByCode(slug, activePeerPlayCode);
+          if (controller.signal.aborted) return;
+          if (!Array.isArray(joined.questions) || joined.questions.length === 0) {
+            throw new Error("No locked HQB questions available for this room.");
+          }
+          setSource("hqb");
+          setPeerChallenge(joined.challenge);
+          upsertChallengeInState(joined.challenge);
+          setSessionToken(joined.sessionToken);
+          sessionTokenRef.current = joined.sessionToken;
+          setDurationSeconds(joined.durationSeconds || 45);
+          setQuestions(joined.questions);
+          return;
+        }
+
+        if (!weeklyChallenge) return;
+        const allowedSubjects = new Set([
+          "Mathematics",
+          "Physics",
+          "Chemistry",
+          "Biology",
+          "English",
+          "Humanities",
+        ]);
+        const safeSubject = allowedSubjects.has(weeklyChallenge.subject)
+          ? weeklyChallenge.subject
+          : "Mathematics";
+
         const res = await fetch("/api/student-portal/cbt/start", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
-            challengeId: challenge.id,
-            subject: challenge.subject,
+            challengeId: weeklyChallenge.id,
+            subject: safeSubject,
           }),
           signal: controller.signal,
         });
         if (!res.ok) {
-          throw new Error("Could not start HQB CBT Arena round.");
+          throw new Error(
+            res.status === 429
+              ? "Rate limit reached — wait a moment before starting another round."
+              : "Could not start HQB CBT Arena round.",
+          );
         }
         const data = (await res.json()) as StartCbtResponse;
         if (!Array.isArray(data.questions) || data.questions.length === 0) {
@@ -137,7 +238,7 @@ export function CbtArenaModal() {
         setError(
           err instanceof Error
             ? err.message
-            : "Could not start HQB CBT Arena round."
+            : "Could not start HQB CBT Arena round.",
         );
       } finally {
         clearTimeout(timeoutId);
@@ -151,19 +252,16 @@ export function CbtArenaModal() {
       clearTimeout(timeoutId);
       controller.abort();
     };
-  }, [challenge, reloadNonce]);
+  }, [activePeerPlayCode, reloadNonce, slug, upsertChallengeInState, weeklyChallenge]);
 
   const handleTimerExpire = useCallback(() => {
     void submitAnswers(answersRef.current);
   }, [submitAnswers]);
 
-  useEscapeKey(Boolean(challenge) && !submitting, () =>
-    setActiveCbtArenaChallengeId(null)
-  );
+  useEscapeKey(isOpen && !submitting, close);
 
-  if (!challenge) return null;
+  if (!isOpen) return null;
 
-  const close = () => setActiveCbtArenaChallengeId(null);
   const currentQuestion = questions[index];
 
   const handleAnswer = (optIdx: number) => {
@@ -181,6 +279,10 @@ export function CbtArenaModal() {
     }
   };
 
+  const titleLabel =
+    activeChallenge?.shortName ||
+    (activePeerPlayCode ? `Room ${activePeerPlayCode}` : "CBT Challenge");
+
   return (
     <div
       role="dialog"
@@ -189,7 +291,7 @@ export function CbtArenaModal() {
       onClick={(e) => {
         if (e.target === e.currentTarget && !submitting) close();
       }}
-      className="fixed inset-0 z-[70] flex items-end justify-center bg-[#171714]/60 p-2.5 backdrop-blur-[2px] sm:items-center sm:p-4"
+      className="fixed inset-0 z-[74] flex items-end justify-center bg-[#171714]/60 p-2.5 backdrop-blur-[2px] sm:items-center sm:p-4"
     >
       <div className="portal-animate-sheet no-scrollbar max-h-[88dvh] w-full max-w-[480px] overflow-y-auto rounded-[28px] border-[1.5px] border-[#171714] bg-white p-4 shadow-2xl sm:p-5">
         {loading && (
@@ -199,10 +301,12 @@ export function CbtArenaModal() {
             </div>
             <div>
               <h3 id="cbt-arena-title" className="font-display text-lg font-bold text-[#171714]">
-                Preparing 45s CBT Arena
+                {isPeerMode ? "Joining Multiplayer Arena" : "Preparing CBT Arena"}
               </h3>
-              <p className="mt-0.5 text-xs text-black/55">
-                Loading verified HQB {challenge.subject} challenge questions…
+              <p className="mt-0.5 text-xs text-[#171714]/70">
+                {isPeerMode
+                  ? `Locking your seat & loading room ${activePeerPlayCode} HQB questions…`
+                  : `Loading verified HQB ${weeklyChallenge?.subject ?? ""} challenge questions…`}
               </p>
             </div>
           </div>
@@ -215,22 +319,22 @@ export function CbtArenaModal() {
             </div>
             <div>
               <h3 id="cbt-arena-title" className="font-display text-lg font-bold text-[#171714]">
-                Arena Connection Error
+                Arena Unavailable
               </h3>
-              <p className="mt-1 text-xs text-black/60">{error}</p>
+              <p className="mt-1 text-xs text-[#171714]/75">{error}</p>
             </div>
             <div className="flex gap-2">
               <button
                 type="button"
                 onClick={close}
-                className="font-display flex-1 rounded-full border-[1.5px] border-[#171714] bg-white py-3 text-xs font-bold text-[#171714]"
+                className="font-display min-h-11 flex-1 rounded-full border-[1.5px] border-[#171714] bg-white py-3 text-xs font-bold text-[#171714]"
               >
                 Close
               </button>
               <button
                 type="button"
                 onClick={() => setReloadNonce((n) => n + 1)}
-                className="font-display flex flex-1 items-center justify-center gap-1.5 rounded-full bg-[#171714] py-3 text-xs font-bold text-white"
+                className="font-display min-h-11 flex flex-1 items-center justify-center gap-1.5 rounded-full bg-[#171714] py-3 text-xs font-bold text-white"
               >
                 <RotateCcw className="h-3.5 w-3.5 text-[#F5C518]" aria-hidden="true" />
                 <span>Retry</span>
@@ -248,8 +352,8 @@ export function CbtArenaModal() {
             <p id="cbt-arena-title" className="font-display text-base font-bold text-[#171714]">
               Grading your CBT Sprint…
             </p>
-            <p className="text-xs text-black/55">
-              Verifying answers & computing speed bonus on server
+            <p className="text-xs text-[#171714]/70">
+              Verifying answers &amp; computing speed bonus on server
             </p>
           </div>
         )}
@@ -261,46 +365,52 @@ export function CbtArenaModal() {
             </div>
             <div>
               <span className="rounded-full bg-[#C4B5FD] px-3 py-0.5 text-[10px] font-bold text-[#171714]">
-                CBT Score Submitted
+                {isPeerMode ? "Multiplayer Score Locked" : "CBT Score Submitted"}
               </span>
               <h3
                 id="cbt-arena-title"
                 className="font-display mt-1.5 text-xl font-bold text-[#171714]"
               >
-                {challenge.shortName}
+                {titleLabel}
               </h3>
-              <p className="text-xs text-black/55">
-                {result.correctCount}/{result.totalQuestions} correct • {result.avgSpeed}/q • Your CBT score is now live on the leaderboard.
+              <p className="text-xs text-[#171714]/70">
+                {result.correctCount}/{result.totalQuestions} correct • {result.avgSpeed}/q • Score saved live.
               </p>
             </div>
             <div className="grid grid-cols-3 gap-2">
               <div className="rounded-2xl border border-black/10 bg-[#FAFAF8] p-2.5">
-                <p className="text-[10px] font-bold text-black/45">ACCURACY</p>
+                <p className="text-[10px] font-bold text-[#171714]/65">ACCURACY</p>
                 <p className="font-display text-lg font-bold text-[#15803D]">
                   {result.accuracy}%
                 </p>
               </div>
               <div className="rounded-2xl border border-[#171714]/15 bg-[#C4B5FD]/40 p-2.5">
-                <p className="text-[10px] font-bold text-black/55">SPEED</p>
+                <p className="text-[10px] font-bold text-[#171714]/70">SPEED</p>
                 <p className="font-display text-lg font-bold text-[#171714]">
                   +{result.speedBonus}
                 </p>
               </div>
               <div className="rounded-2xl bg-[#171714] p-2.5 text-[#F5C518]">
-                <p className="text-[10px] font-bold text-white/60">CBT PTS</p>
+                <p className="text-[10px] font-bold text-white/75">CBT PTS</p>
                 <p className="font-display text-lg font-bold">{result.totalPts}</p>
               </div>
             </div>
             <button
               type="button"
               onClick={() => {
-                setSelectedBoardChallengeId(challenge.id);
+                const peerCode = activePeerPlayCode;
+                const chId = activeChallenge?.id;
                 close();
-                navigateToTab("ranks", "boards");
+                if (peerCode) {
+                  setActivePeerInviteCode(peerCode);
+                } else if (chId) {
+                  setSelectedBoardChallengeId(chId);
+                  navigateToTab("ranks", "boards");
+                }
               }}
-              className="font-display w-full rounded-full bg-[#171714] py-3.5 text-sm font-bold text-white transition active:scale-95"
+              className="font-display min-h-12 w-full rounded-full bg-[#171714] py-3.5 text-sm font-bold text-white transition active:scale-95"
             >
-              View Live CBT Leaderboard
+              {isPeerMode ? "View Head-to-Head Room Scores" : "View Live CBT Leaderboard"}
             </button>
           </div>
         )}
@@ -313,7 +423,7 @@ export function CbtArenaModal() {
                   id="cbt-arena-title"
                   className="rounded-full bg-[#F5C518] px-2.5 py-1 text-[10px] font-bold text-[#171714]"
                 >
-                  {challenge.shortName}
+                  {titleLabel}
                 </span>
                 {(source === "hqb" || source === "local-hqb") && (
                   <span className="rounded-full border border-[#171714] bg-[#86EFAC]/55 px-2 py-0.5 text-[9px] font-extrabold text-[#171714]">
@@ -340,8 +450,8 @@ export function CbtArenaModal() {
             />
 
             <div className="rounded-2xl border-[1.5px] border-[#171714] bg-[#FAFAF8] p-4">
-              <p className="mb-1 text-[10px] font-bold uppercase text-black/45">
-                Speed Q{index + 1} of {questions.length} • {currentQuestion.topic}
+              <p className="mb-1 text-[10px] font-bold uppercase text-[#171714]/65">
+                Speed Q{index + 1} of {questions.length} • {currentQuestion.subject} • {currentQuestion.topic}
               </p>
               <p className="font-display text-sm font-bold leading-snug text-[#171714]">
                 {currentQuestion.prompt}
@@ -354,7 +464,7 @@ export function CbtArenaModal() {
                   key={`${currentQuestion.id}-cbt-${idx}`}
                   type="button"
                   onClick={() => handleAnswer(idx)}
-                  className="flex w-full items-center gap-2.5 rounded-2xl border-[1.5px] border-[#171714]/25 bg-white p-3 text-left text-[#171714] transition hover:border-[#171714] hover:bg-[#F5C518]/20 active:scale-[0.98]"
+                  className="flex min-h-11 w-full items-center gap-2.5 rounded-2xl border-[1.5px] border-[#171714]/25 bg-white p-3 text-left text-[#171714] transition hover:border-[#171714] hover:bg-[#F5C518]/20 active:scale-[0.98]"
                 >
                   <span className="font-display flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-black/10 text-xs font-bold">
                     {LETTERS[idx] ?? idx + 1}

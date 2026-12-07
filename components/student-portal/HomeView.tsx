@@ -6,23 +6,179 @@ import { Calendar, FileText, Play, Swords, Target } from "lucide-react";
 import { HeaderBellButton } from "./PortalHeader";
 import { useStudentPortal } from "./StudentPortalProvider";
 
+/**
+ * Geometric tactile vector Trophy & Challenge emblem in the exact portal palette
+ * (#F5C518 Gold, #171714 Charcoal ink, #86EFAC Mint, #F9A8D4 Soft Pink).
+ */
+function ChallengeTrophyArt() {
+  return (
+    <svg
+      viewBox="0 0 132 132"
+      fill="none"
+      xmlns="http://www.w3.org/2000/svg"
+      aria-hidden="true"
+      className="h-full w-full drop-shadow-[0_6px_0_rgba(23,23,20,0.14)]"
+    >
+      {/* Background geometric medal disc */}
+      <circle cx="68" cy="64" r="46" fill="#FFFFFF" fillOpacity="0.45" />
+      <circle
+        cx="68"
+        cy="64"
+        r="38"
+        stroke="#171714"
+        strokeWidth="2"
+        strokeDasharray="5 5"
+        strokeOpacity="0.22"
+      />
+
+      {/* Mint laurel / victory accent left */}
+      <path
+        d="M20 74C16 62 20 48 30 42C29 53 31 63 38 71L20 74Z"
+        fill="#86EFAC"
+        stroke="#171714"
+        strokeWidth="2.5"
+        strokeLinejoin="round"
+      />
+      {/* Soft pink victory banner accent right */}
+      <path
+        d="M114 52C118 64 114 77 104 84C105 73 103 63 96 55L114 52Z"
+        fill="#F9A8D4"
+        stroke="#171714"
+        strokeWidth="2.5"
+        strokeLinejoin="round"
+      />
+
+      {/* Trophy left & right handles */}
+      <path
+        d="M42 42H30C28 56 34 66 46 68"
+        stroke="#171714"
+        strokeWidth="4.5"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+      <path
+        d="M42 42H30C28 56 34 66 46 68"
+        stroke="#F5C518"
+        strokeWidth="2"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+      <path
+        d="M90 42H102C104 56 98 66 86 68"
+        stroke="#171714"
+        strokeWidth="4.5"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+      <path
+        d="M90 42H102C104 56 98 66 86 68"
+        stroke="#F5C518"
+        strokeWidth="2"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+
+      {/* Trophy stem */}
+      <rect
+        x="59"
+        y="76"
+        width="14"
+        height="18"
+        rx="3"
+        fill="#F5C518"
+        stroke="#171714"
+        strokeWidth="2.8"
+      />
+
+      {/* Trophy cup body */}
+      <path
+        d="M41 34H91V54C91 69 80 80 66 80C52 80 41 69 41 54V34Z"
+        fill="#F5C518"
+        stroke="#171714"
+        strokeWidth="3"
+        strokeLinejoin="round"
+      />
+
+      {/* Gloss highlight on cup */}
+      <path
+        d="M49 42V54C49 61 52 67 57 70"
+        stroke="#FFFFFF"
+        strokeWidth="3.5"
+        strokeLinecap="round"
+        strokeOpacity="0.8"
+      />
+
+      {/* Center challenge badge inside cup */}
+      <circle
+        cx="66"
+        cy="54"
+        r="11"
+        fill="#171714"
+      />
+      <path
+        d="M66 47L68.2 51.5L73 52.2L69.5 55.6L70.3 60.3L66 58.1L61.7 60.3L62.5 55.6L59 52.2L63.8 51.5L66 47Z"
+        fill="#F5C518"
+      />
+
+      {/* Dark pedestal base */}
+      <rect
+        x="44"
+        y="93"
+        width="44"
+        height="11"
+        rx="5.5"
+        fill="#171714"
+      />
+      <rect
+        x="38"
+        y="102"
+        width="56"
+        height="9"
+        rx="4.5"
+        fill="#171714"
+      />
+      {/* Gold nameplate strip */}
+      <rect x="55" y="96.5" width="22" height="4" rx="2" fill="#F5C518" />
+
+      {/* Top crown/bolt accent */}
+      <path
+        d="M66 15L70 25H62L66 15Z"
+        fill="#86EFAC"
+        stroke="#171714"
+        strokeWidth="2"
+        strokeLinejoin="round"
+      />
+      <circle cx="88" cy="24" r="4" fill="#F9A8D4" stroke="#171714" strokeWidth="2" />
+      <circle cx="44" cy="25" r="3.5" fill="#BAE6FD" stroke="#171714" strokeWidth="2" />
+    </svg>
+  );
+}
+
 export function HomeView() {
   const {
     student,
     academics,
+    cbtChallenges,
     navigateToTab,
     setProfileOpen,
     setActiveExamModalId,
+    setCreateChallengeModalOpen,
   } = useStudentPortal();
 
   const weekDays = academics.homeWeekDays;
-  const [selectedDayKey, setSelectedDayKey] = useState<string>(
-    weekDays[1]?.key ?? weekDays[0]?.key ?? "Mon 7"
-  );
+  const todayDay = useMemo(() => {
+    const todayDateStr = String(new Date().getDate());
+    return weekDays.find((d) => d.date === todayDateStr) ?? weekDays[0];
+  }, [weekDays]);
+
+  const [selectedDayKey, setSelectedDayKey] = useState<string>("");
 
   const activeDay = useMemo(
-    () => weekDays.find((d) => d.key === selectedDayKey) ?? weekDays[1] ?? weekDays[0],
-    [selectedDayKey, weekDays]
+    () =>
+      weekDays.find((d) => d.key === selectedDayKey) ??
+      todayDay ??
+      weekDays[0],
+    [selectedDayKey, todayDay, weekDays],
   );
 
   const todayLabel = useMemo(() => {
@@ -39,8 +195,23 @@ export function HomeView() {
   const { left: leftCard, right: rightCard } = activeDay;
   const liveAssignedCount = academics.incomingExams.reduce(
     (acc, ex) => (ex.isLiveAssigned ? acc + 1 : acc),
-    0
+    0,
   );
+
+  const heroChallenge = cbtChallenges[0];
+  const heroPeers = heroChallenge?.peers ?? [];
+  const heroExtraCount = Math.max(
+    0,
+    (heroChallenge?.participants ?? 0) - heroPeers.length,
+  );
+
+  const handleLeftCardClick = () => {
+    if (leftCard.examId) {
+      setActiveExamModalId(leftCard.examId);
+    } else {
+      navigateToTab("practice", "syllabus");
+    }
+  };
 
   return (
     <div className="portal-animate-view space-y-4 lg:space-y-6">
@@ -55,7 +226,7 @@ export function HomeView() {
           {student.initials}
         </button>
 
-        <div className="text-center lg:text-left lg:mr-auto lg:ml-3">
+        <div className="text-center lg:mr-auto lg:ml-3 lg:text-left">
           <h1 className="font-display text-base font-bold leading-tight text-[#171714] lg:text-2xl">
             Hello, {student.firstName}
           </h1>
@@ -71,48 +242,77 @@ export function HomeView() {
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-12 lg:gap-6">
         {/* Left/Primary Column */}
         <div className="space-y-4 lg:col-span-7 lg:space-y-5">
-          {/* Daily Challenge Hero Card (#C4B5FD Soft Lavender + Pure-CSS 3D Rings) */}
-          <button
-            type="button"
-            onClick={() => navigateToTab("ranks", "list")}
-            className="portal-bento-card relative w-full overflow-hidden rounded-[26px] border-[1.5px] border-[#171714] bg-[#C4B5FD] p-5 text-left shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#171714] focus-visible:ring-offset-2 lg:p-6"
-          >
-            <div className="relative z-10 max-w-[65%]">
-              <h2 className="font-display text-[24px] font-bold leading-[1.08] text-[#171714] lg:text-[28px]">
+          {/* Daily Challenge Hero Card (#C4B5FD Soft Lavender + Vector Trophy Illustration) */}
+          <div className="portal-bento-card relative w-full overflow-hidden rounded-[26px] border-[1.5px] border-[#171714] bg-[#C4B5FD] p-5 text-left shadow-sm lg:p-6">
+            <button
+              type="button"
+              onClick={() => navigateToTab("ranks", "list")}
+              className="relative z-10 block w-full max-w-[65%] text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#171714] focus-visible:ring-offset-2 rounded-2xl"
+            >
+              <span className="inline-flex items-center gap-1 rounded-full border border-[#171714] bg-[#F5C518] px-2.5 py-0.5 text-[10px] font-extrabold text-[#171714]">
+                LIVE CBT ARENA
+              </span>
+              <h2 className="font-display mt-2 text-[24px] font-bold leading-[1.08] text-[#171714] lg:text-[28px]">
                 Daily
                 <br />
                 challenge
               </h2>
-              <p className="mt-1.5 text-[11px] font-semibold leading-snug text-[#171714]/75 lg:text-xs">
-                Complete your CBT sprint before 09:00 PM
+              <p className="mt-1.5 text-[11px] font-semibold leading-snug text-[#171714]/80 lg:text-xs">
+                {heroChallenge
+                  ? `${heroChallenge.shortName} • ${heroChallenge.examBoard ?? "WAEC"} sprint`
+                  : "Battle classmates or friends across Hanoled schools"}
               </p>
-              <div className="mt-4 flex items-center -space-x-2">
-                <span className="font-display flex h-7 w-7 items-center justify-center rounded-full border-2 border-[#C4B5FD] bg-[#F5C518] text-[10px] font-bold text-[#171714]">
-                  CO
-                </span>
-                <span className="font-display flex h-7 w-7 items-center justify-center rounded-full border-2 border-[#C4B5FD] bg-[#86EFAC] text-[10px] font-bold text-[#171714]">
-                  IM
-                </span>
-                <span className="font-display flex h-7 w-7 items-center justify-center rounded-full border-2 border-[#C4B5FD] bg-[#F9A8D4] text-[10px] font-bold text-[#171714]">
-                  EN
-                </span>
-                <span className="font-display flex h-7 w-7 items-center justify-center rounded-full border-2 border-[#C4B5FD] bg-[#171714] text-[10px] font-bold text-white">
-                  +18
-                </span>
-              </div>
-            </div>
 
-            {/* Pure-CSS 3D Stacked Rings */}
+              <div className="mt-4 flex flex-wrap items-center gap-2.5">
+                {heroPeers.length > 0 ? (
+                  <div className="flex items-center -space-x-2">
+                    {heroPeers.map((initials, idx) => {
+                      const bg =
+                        idx === 0
+                          ? "bg-[#F5C518]"
+                          : idx === 1
+                            ? "bg-[#86EFAC]"
+                            : "bg-[#F9A8D4]";
+                      return (
+                        <span
+                          key={`${initials}-${idx}`}
+                          className={`font-display flex h-7 w-7 items-center justify-center rounded-full border-2 border-[#C4B5FD] text-[10px] font-bold text-[#171714] ${bg}`}
+                        >
+                          {initials}
+                        </span>
+                      );
+                    })}
+                    {heroExtraCount > 0 && (
+                      <span className="font-display flex h-7 w-7 items-center justify-center rounded-full border-2 border-[#C4B5FD] bg-[#171714] text-[10px] font-bold text-white">
+                        +{heroExtraCount}
+                      </span>
+                    )}
+                  </div>
+                ) : (
+                  <span className="font-display rounded-full bg-[#171714] px-3 py-1 text-[11px] font-bold text-[#F5C518]">
+                    Play Sprint
+                  </span>
+                )}
+              </div>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setCreateChallengeModalOpen(true)}
+              className="font-display relative z-10 mt-3 inline-flex min-h-9 items-center gap-1.5 rounded-full border-[1.5px] border-[#171714] bg-white px-3.5 py-1.5 text-[11px] font-bold text-[#171714] shadow-xs transition hover:bg-[#FAFAF8] active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#171714]"
+            >
+              <Swords className="h-3.5 w-3.5 text-[#171714]" aria-hidden="true" />
+              <span>Challenge a Friend</span>
+            </button>
+
+            {/* Geometric Trophy Illustration */}
             <div
               aria-hidden="true"
-              className="pointer-events-none absolute right-2 top-1/2 h-28 w-28 -translate-y-1/2 lg:right-5 lg:scale-110"
+              className="pointer-events-none absolute right-2 top-1/2 h-32 w-32 -translate-y-1/2 sm:right-4 sm:h-36 sm:w-36 lg:right-5 lg:h-40 lg:w-40"
             >
-              <div className="portal-geo-ring right-1 top-0 h-14 w-14 border-[10px] border-[#F5C518]" />
-              <div className="portal-geo-ring right-12 top-7 h-12 w-12 border-[9px] border-[#171714]" />
-              <div className="portal-geo-ring bottom-1 right-3 h-12 w-12 border-[9px] border-[#86EFAC]" />
-              <div className="portal-geo-ring bottom-2 right-14 h-9 w-9 border-[7px] border-[#F9A8D4]" />
+              <ChallengeTrophyArt />
             </div>
-          </button>
+          </div>
 
           {/* Interactive 7-Day Horizontal Week Strip */}
           <div
@@ -168,10 +368,10 @@ export function HomeView() {
               Your plan
             </h3>
             <div className="grid grid-cols-2 gap-3">
-              {/* Left Tall Gold Exam Card */}
+              {/* Left Tall Gold Exam / Focus Card */}
               <button
                 type="button"
-                onClick={() => setActiveExamModalId(leftCard.examId)}
+                onClick={handleLeftCardClick}
                 className="portal-bento-card flex min-h-[214px] flex-col justify-between border-[1.5px] border-[#171714] bg-[#F5C518] p-4 text-left shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#171714] focus-visible:ring-offset-2"
               >
                 <div>
@@ -279,66 +479,93 @@ export function HomeView() {
               </span>
             ) : (
               <span className="text-[11px] font-semibold text-[#171714]/70">
-                Tap to prep
+                School CBT Queue
               </span>
             )}
           </div>
 
-          <div className="no-scrollbar flex gap-2.5 overflow-x-auto pb-1 lg:grid lg:grid-cols-1 lg:gap-3 lg:overflow-visible">
-            {academics.incomingExams.map((ex) => {
-              const doneCount = ex.checklist.filter((c) => c.done).length;
-              return (
-                <div
-                  key={ex.id}
-                  className="portal-task-card flex min-w-[220px] shrink-0 flex-col justify-between gap-2.5 bg-white p-3 text-left lg:min-w-0 lg:p-4"
-                >
-                  <button
-                    type="button"
-                    onClick={() => setActiveExamModalId(ex.id)}
-                    className="w-full text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#171714] focus-visible:ring-offset-2 rounded-xl"
+          {academics.incomingExams.length > 0 ? (
+            <div className="no-scrollbar flex gap-2.5 overflow-x-auto pb-1 lg:grid lg:grid-cols-1 lg:gap-3 lg:overflow-visible">
+              {academics.incomingExams.map((ex) => {
+                const doneCount = ex.checklist.filter((c) => c.done).length;
+                return (
+                  <div
+                    key={ex.id}
+                    className="portal-task-card flex min-w-[220px] shrink-0 flex-col justify-between gap-2.5 bg-white p-3 text-left lg:min-w-0 lg:p-4"
                   >
-                    <div className="mb-1.5 flex items-center justify-between gap-2">
-                      <span
-                        className={`rounded-full px-2 py-0.5 text-[10px] font-bold text-[#171714] ${ex.pillBgClass}`}
-                      >
-                        {ex.countdown}
-                      </span>
-                      <span className="text-[10px] font-bold tabular-nums text-[#171714]/70">
-                        {ex.board} • {doneCount}/{ex.checklist.length}
-                      </span>
-                    </div>
-                    <h4 className="font-display text-sm font-bold text-[#171714] lg:text-base">
-                      {ex.title}
-                    </h4>
-                    <p className="mt-0.5 flex items-center gap-1 text-[11px] text-[#171714]/70">
-                      <Calendar className="h-3 w-3 shrink-0" aria-hidden="true" />
-                      <span className="truncate">
-                        {ex.date} • {ex.venue}
-                      </span>
-                    </p>
-                  </button>
+                    <button
+                      type="button"
+                      onClick={() => setActiveExamModalId(ex.id)}
+                      className="w-full rounded-xl text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#171714] focus-visible:ring-offset-2"
+                    >
+                      <div className="mb-1.5 flex items-center justify-between gap-2">
+                        <span
+                          className={`rounded-full px-2 py-0.5 text-[10px] font-bold text-[#171714] ${ex.pillBgClass}`}
+                        >
+                          {ex.countdown}
+                        </span>
+                        <span className="text-[10px] font-bold tabular-nums text-[#171714]/70">
+                          {ex.board} • {doneCount}/{ex.checklist.length}
+                        </span>
+                      </div>
+                      <h4 className="font-display text-sm font-bold text-[#171714] lg:text-base">
+                        {ex.title}
+                      </h4>
+                      <p className="mt-0.5 flex items-center gap-1 text-[11px] text-[#171714]/70">
+                        <Calendar className="h-3 w-3 shrink-0" aria-hidden="true" />
+                        <span className="truncate">
+                          {ex.date} • {ex.venue}
+                        </span>
+                      </p>
+                    </button>
 
-                  {ex.startHref && (
-                    <div className="flex items-center justify-between gap-2 border-t border-black/10 pt-2.5">
-                      <span className="text-[11px] font-semibold text-[#171714]/70">
-                        Assigned School CBT
-                      </span>
-                      <Link
-                        href={ex.startHref}
-                        className="font-display inline-flex min-h-9 pointer-coarse:min-h-11 items-center gap-1.5 rounded-full bg-[#171714] px-4 py-1.5 text-xs font-bold text-white transition active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#171714] focus-visible:ring-offset-2"
-                      >
-                        <Play
-                          className="h-3 w-3 fill-[#F5C518] text-[#F5C518]"
-                          aria-hidden="true"
-                        />
-                        <span>Start</span>
-                      </Link>
-                    </div>
-                  )}
-                </div>
-              );
-            })}
-          </div>
+                    {ex.startHref && (
+                      <div className="flex items-center justify-between gap-2 border-t border-black/10 pt-2.5">
+                        <span className="text-[11px] font-semibold text-[#171714]/70">
+                          Assigned School CBT
+                        </span>
+                        <Link
+                          href={ex.startHref}
+                          className="font-display inline-flex min-h-9 pointer-coarse:min-h-11 items-center gap-1.5 rounded-full bg-[#171714] px-4 py-1.5 text-xs font-bold text-white transition active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#171714] focus-visible:ring-offset-2"
+                        >
+                          <Play
+                            className="h-3 w-3 fill-[#F5C518] text-[#F5C518]"
+                            aria-hidden="true"
+                          />
+                          <span>Start</span>
+                        </Link>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          ) : (
+            <div className="portal-task-card space-y-3 bg-white p-5 text-center">
+              <p className="font-display text-sm font-bold text-[#171714]">
+                No school CBT exams assigned right now
+              </p>
+              <p className="text-xs text-[#171714]/70">
+                Stay sharp with WAEC, NECO &amp; JAMB questions from HQB or challenge your classmates.
+              </p>
+              <div className="flex flex-wrap justify-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => navigateToTab("practice", "syllabus")}
+                  className="font-display min-h-11 rounded-full bg-[#171714] px-4 py-2 text-xs font-bold text-white transition active:scale-95"
+                >
+                  Practice HQB
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setCreateChallengeModalOpen(true)}
+                  className="font-display min-h-11 rounded-full border-[1.5px] border-[#171714] bg-[#F5C518] px-4 py-2 text-xs font-bold text-[#171714] transition active:scale-95"
+                >
+                  Challenge Friends
+                </button>
+              </div>
+            </div>
+          )}
         </section>
       </div>
     </div>

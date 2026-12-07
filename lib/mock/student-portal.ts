@@ -23,6 +23,7 @@ import type {
 } from "@/types/student-portal";
 
 export const DEFAULT_STUDENT_PROFILE: StudentProfile = {
+  id: "mock-student-1",
   name: "Tunde Adeyemi",
   firstName: "Tunde",
   initials: "TA",
@@ -555,6 +556,7 @@ export const MOCK_OFFICIAL_ACADEMICS: OfficialAcademicsData = {
   timetable: MOCK_TIMETABLE,
   schoolScores: MOCK_SCHOOL_SCORES,
   reportCards: MOCK_REPORT_CARDS,
+  resultEditions: [],
   incomingExams: MOCK_INCOMING_EXAMS,
   homeWeekDays: MOCK_HOME_WEEK_DAYS,
   dataSource: "mock",
