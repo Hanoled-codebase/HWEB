@@ -137,6 +137,21 @@ export function resolveGradeFromScale(
   return match?.grade || "—";
 }
 
+// Printable A4 portrait area at 96dpi with 5mm margins (200mm x 287mm minus safety buffer)
+const A4_PRINT_MAX_WIDTH_PX = 752;
+const A4_PRINT_MAX_HEIGHT_PX = 1072;
+
+export function computeA4PrintScale(sheetWidthPx: number, sheetHeightPx: number): number {
+  if (!Number.isFinite(sheetWidthPx) || !Number.isFinite(sheetHeightPx) || sheetWidthPx <= 0 || sheetHeightPx <= 0) {
+    return 1;
+  }
+  const widthScale = A4_PRINT_MAX_WIDTH_PX / sheetWidthPx;
+  const heightScale = A4_PRINT_MAX_HEIGHT_PX / sheetHeightPx;
+  const raw = Math.min(1, widthScale, heightScale);
+  const clamped = Math.max(0.45, Math.min(1, raw));
+  return Math.floor(clamped * 1000) / 1000;
+}
+
 // 9-point WAEC Nigerian Grading scale
 export function computeNigerianGrade(score: number): {
   grade: string;
@@ -375,8 +390,34 @@ export default function ReportCardPrintModal({
     };
   }, [academicYear, orgSlug, pdfResultType, student?.id, term]);
 
+  const [printScale, setPrintScale] = useState(1);
+
+  const syncPrintScale = React.useCallback(() => {
+    const el = printRef.current;
+    if (!el) return;
+    // Measure natural unscaled sheet dimensions (offsetWidth/scrollHeight)
+    const naturalWidth = el.offsetWidth || 760;
+    const naturalHeight = el.scrollHeight || 1000;
+    // Account for compact @media print spacing (~14% shorter than screen layout)
+    const estimatedPrintHeight = Math.round(naturalHeight * 0.88);
+    setPrintScale(computeA4PrintScale(naturalWidth, estimatedPrintHeight));
+  }, []);
+
+  useEffect(() => {
+    const raf = requestAnimationFrame(syncPrintScale);
+    const onBeforePrint = () => syncPrintScale();
+    window.addEventListener("beforeprint", onBeforePrint);
+    return () => {
+      cancelAnimationFrame(raf);
+      window.removeEventListener("beforeprint", onBeforePrint);
+    };
+  }, [syncPrintScale, results.length, affectiveCategories.length, pdfResultType]);
+
   const handlePrint = () => {
-    window.print();
+    syncPrintScale();
+    requestAnimationFrame(() => {
+      window.print();
+    });
   };
 
   const handlePdf = async (action: "view" | "download") => {
@@ -628,7 +669,7 @@ export default function ReportCardPrintModal({
       <style>{`
         @page {
           size: A4 portrait;
-          margin: 4mm 6mm !important;
+          margin: 5mm !important;
         }
 
         @media print {
@@ -637,8 +678,10 @@ export default function ReportCardPrintModal({
             padding: 0 !important;
             background: #ffffff !important;
             color: var(--color-neutral-950) !important;
-            height: auto !important;
-            overflow: visible !important;
+            width: 200mm !important;
+            height: 287mm !important;
+            max-height: 287mm !important;
+            overflow: hidden !important;
             -webkit-print-color-adjust: exact !important;
             print-color-adjust: exact !important;
           }
@@ -654,6 +697,8 @@ export default function ReportCardPrintModal({
           .report-card-modal-backdrop,
           .report-card-modal-wrapper,
           .report-card-scroll-area,
+          .report-card-scale-outer,
+          .report-card-scale-inner,
           #report-sheet-print-container,
           #report-sheet-print-container * {
             visibility: visible !important;
@@ -665,7 +710,7 @@ export default function ReportCardPrintModal({
             padding: 0 !important;
             margin: 0 !important;
             display: block !important;
-            overflow: visible !important;
+            overflow: hidden !important;
             z-index: 999999 !important;
           }
 
@@ -682,26 +727,60 @@ export default function ReportCardPrintModal({
             padding: 0 !important;
           }
 
-          .report-card-scroll-area {
+          .report-card-scroll-area,
+          .report-card-scale-outer,
+          .report-card-scale-inner {
             overflow: visible !important;
             padding: 0 !important;
             margin: 0 !important;
             background: transparent !important;
+            width: 100% !important;
+            min-width: 0 !important;
             height: auto !important;
+            transform: none !important;
+            display: block !important;
           }
 
           #report-sheet-print-container {
             position: static !important;
             display: block !important;
-            width: 100% !important;
-            max-width: 100% !important;
+            width: 200mm !important;
+            max-width: 200mm !important;
             min-width: 0 !important;
+            max-height: 287mm !important;
+            overflow: hidden !important;
             margin: 0 auto !important;
-            padding: 0 !important;
+            padding: 3mm !important;
             background: #ffffff !important;
             box-shadow: none !important;
-            border: none !important;
+            border: 1.5px solid #000000 !important;
+            font-size: 10px !important;
+            line-height: 1.15 !important;
+            zoom: var(--report-print-scale, 1);
+            break-inside: avoid !important;
+            page-break-inside: avoid !important;
             page-break-after: avoid !important;
+          }
+
+          #report-sheet-print-container img {
+            max-height: 42px !important;
+            width: auto !important;
+          }
+
+          #report-sheet-print-container .header-vertical-text {
+            max-height: 92px !important;
+            font-size: 9.5px !important;
+            padding: 3px 1px !important;
+          }
+
+          #report-sheet-print-container th > div {
+            min-height: 82px !important;
+          }
+
+          #report-sheet-print-container td,
+          #report-sheet-print-container th {
+            padding-top: 2px !important;
+            padding-bottom: 2px !important;
           }
 
           .report-card-score-table {
@@ -888,6 +967,7 @@ export default function ReportCardPrintModal({
           className="report-card-scroll-area p-2 sm:p-6 overflow-auto bg-slate-100/95 flex-1 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
         >
           <div
+            className="report-card-scale-outer"
             style={
               scale < 1
                 ? {
@@ -904,6 +984,7 @@ export default function ReportCardPrintModal({
             }
           >
             <div
+              className="report-card-scale-inner"
               style={
                 scale < 1
                   ? {
@@ -918,6 +999,7 @@ export default function ReportCardPrintModal({
           <div
             id="report-sheet-print-container"
             ref={printRef}
+            style={{ "--report-print-scale": printScale } as React.CSSProperties}
             className="mx-auto min-w-[760px] max-w-[820px] bg-white p-4 sm:p-6 rounded-none shadow-xl border-2 border-black text-black font-sans text-xs leading-tight"
           >
             {/* ── ROW 1 & 2: School Logo & Branding ── */}

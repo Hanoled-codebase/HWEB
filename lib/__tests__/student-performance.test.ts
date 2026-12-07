@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { getSubjectPerformanceSummary } from "@/lib/student-performance";
-import { resolveGradeFromScale } from "@/components/results/ReportCardPrintModal";
+import {
+  computeA4PrintScale,
+  resolveGradeFromScale,
+} from "@/components/results/ReportCardPrintModal";
 
 describe("getSubjectPerformanceSummary", () => {
   it("uses normalized totalScore and maxScore when present instead of raw-summing multi-sub-assessments", () => {
@@ -85,5 +88,18 @@ describe("resolveGradeFromScale", () => {
     expect(resolveGradeFromScale(elyonScale, 95)).toBe("A1**");
     expect(resolveGradeFromScale(elyonScale, 85)).toBe("A1*");
     expect(resolveGradeFromScale(elyonScale, 77)).toBe("B2");
+  });
+});
+
+describe("computeA4PrintScale", () => {
+  it("keeps scale at 1 when sheet already fits A4 printable area", () => {
+    expect(computeA4PrintScale(740, 980)).toBe(1);
+  });
+
+  it("scales tall sheets down so all content fits strictly on 1 A4 page", () => {
+    const scale = computeA4PrintScale(760, 1340);
+    expect(scale).toBeLessThan(1);
+    expect(scale).toBeGreaterThanOrEqual(0.45);
+    expect(1340 * scale).toBeLessThanOrEqual(1072);
   });
 });
