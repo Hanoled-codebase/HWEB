@@ -1,7 +1,8 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { Calendar, FileText, Swords, Target } from "lucide-react";
+import Link from "next/link";
+import { Calendar, FileText, Play, Swords, Target } from "lucide-react";
 import { HeaderBellButton } from "./PortalHeader";
 import { useStudentPortal } from "./StudentPortalProvider";
 
@@ -36,6 +37,10 @@ export function HomeView() {
   if (!activeDay) return null;
 
   const { left: leftCard, right: rightCard } = activeDay;
+  const liveAssignedCount = academics.incomingExams.reduce(
+    (acc, ex) => (ex.isLiveAssigned ? acc + 1 : acc),
+    0
+  );
 
   return (
     <div className="portal-animate-view space-y-4 lg:space-y-6">
@@ -258,48 +263,79 @@ export function HomeView() {
           aria-labelledby="incoming-exams-heading"
           className="lg:col-span-5"
         >
-          <div className="mb-2 flex items-center justify-between lg:mb-3">
+          <div className="mb-2 flex flex-wrap items-center justify-between gap-2 lg:mb-3">
             <h3
               id="incoming-exams-heading"
               className="font-display text-base font-bold text-[#171714] lg:text-lg"
             >
               Incoming Exams
             </h3>
-            <span className="text-[11px] font-semibold text-[#171714]/70">
-              Tap to prep
-            </span>
+            {liveAssignedCount > 0 ? (
+              <span className="font-display rounded-full border border-[#171714] bg-[#F5C518] px-2.5 py-0.5 text-[11px] font-bold text-[#171714]">
+                {liveAssignedCount}{" "}
+                {liveAssignedCount === 1
+                  ? "exam waiting for you"
+                  : "exams waiting for you"}
+              </span>
+            ) : (
+              <span className="text-[11px] font-semibold text-[#171714]/70">
+                Tap to prep
+              </span>
+            )}
           </div>
 
           <div className="no-scrollbar flex gap-2.5 overflow-x-auto pb-1 lg:grid lg:grid-cols-1 lg:gap-3 lg:overflow-visible">
             {academics.incomingExams.map((ex) => {
               const doneCount = ex.checklist.filter((c) => c.done).length;
               return (
-                <button
+                <div
                   key={ex.id}
-                  type="button"
-                  onClick={() => setActiveExamModalId(ex.id)}
-                  className="portal-task-card min-w-[205px] shrink-0 bg-white p-3 text-left transition active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#171714] lg:min-w-0 lg:p-4"
+                  className="portal-task-card flex min-w-[220px] shrink-0 flex-col justify-between gap-2.5 bg-white p-3 text-left lg:min-w-0 lg:p-4"
                 >
-                  <div className="mb-1.5 flex items-center justify-between gap-2">
-                    <span
-                      className={`rounded-full px-2 py-0.5 text-[10px] font-bold text-[#171714] ${ex.pillBgClass}`}
-                    >
-                      {ex.countdown}
-                    </span>
-                    <span className="text-[10px] font-bold tabular-nums text-[#171714]/70">
-                      {ex.board} • {doneCount}/{ex.checklist.length}
-                    </span>
-                  </div>
-                  <h4 className="font-display text-sm font-bold text-[#171714] lg:text-base">
-                    {ex.title}
-                  </h4>
-                  <p className="mt-0.5 flex items-center gap-1 text-[11px] text-black/55">
-                    <Calendar className="h-3 w-3 shrink-0" aria-hidden="true" />
-                    <span className="truncate">
-                      {ex.date} • {ex.venue}
-                    </span>
-                  </p>
-                </button>
+                  <button
+                    type="button"
+                    onClick={() => setActiveExamModalId(ex.id)}
+                    className="w-full text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#171714] focus-visible:ring-offset-2 rounded-xl"
+                  >
+                    <div className="mb-1.5 flex items-center justify-between gap-2">
+                      <span
+                        className={`rounded-full px-2 py-0.5 text-[10px] font-bold text-[#171714] ${ex.pillBgClass}`}
+                      >
+                        {ex.countdown}
+                      </span>
+                      <span className="text-[10px] font-bold tabular-nums text-[#171714]/70">
+                        {ex.board} • {doneCount}/{ex.checklist.length}
+                      </span>
+                    </div>
+                    <h4 className="font-display text-sm font-bold text-[#171714] lg:text-base">
+                      {ex.title}
+                    </h4>
+                    <p className="mt-0.5 flex items-center gap-1 text-[11px] text-[#171714]/70">
+                      <Calendar className="h-3 w-3 shrink-0" aria-hidden="true" />
+                      <span className="truncate">
+                        {ex.date} • {ex.venue}
+                      </span>
+                    </p>
+                  </button>
+
+                  {ex.startHref && (
+                    <div className="flex items-center justify-between gap-2 border-t border-black/10 pt-2.5">
+                      <span className="text-[11px] font-semibold text-[#171714]/70">
+                        Assigned School CBT
+                      </span>
+                      <Link
+                        href={ex.startHref}
+                        className="font-display inline-flex min-h-9 pointer-coarse:min-h-11 items-center gap-1.5 rounded-full bg-[#171714] px-4 py-1.5 text-xs font-bold text-white transition active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#171714] focus-visible:ring-offset-2"
+                      >
+                        <Play
+                          className="h-3 w-3 fill-[#F5C518] text-[#F5C518]"
+                          aria-hidden="true"
+                        />
+                        <span>Start</span>
+                      </Link>
+                    </div>
+                  )}
+                </div>
               );
             })}
           </div>

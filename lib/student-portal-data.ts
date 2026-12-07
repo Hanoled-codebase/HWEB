@@ -1,6 +1,6 @@
 import { apiFetch } from "@/lib/api";
 import { cbtApi } from "@/lib/api-cbt";
-import { pendingSchoolExams } from "@/lib/student-pending-exams";
+import { examStartHref, pendingSchoolExams } from "@/lib/student-pending-exams";
 import type { AssignedExam } from "@/components/cbt/ExamCard";
 import {
   MOCK_HOME_WEEK_DAYS,
@@ -285,6 +285,8 @@ function mapLivePendingExams(exams: AssignedExam[]): IncomingExam[] | null {
         : `${ex.duration ?? 45} mins`,
       venue: "School CBT Hall",
       pillBgClass: pillBgs[idx % pillBgs.length],
+      isLiveAssigned: true,
+      startHref: examStartHref(ex.id),
       checklist: [
         { id: `${ex.id}-c1`, text: `Revise core ${subj} syllabus topics`, done: false },
         { id: `${ex.id}-c2`, text: `Practice 10 ${subj} HQB objective MCQs`, done: false },

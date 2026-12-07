@@ -1,6 +1,7 @@
 "use client";
 
-import { CheckSquare, Square, Target, X } from "lucide-react";
+import Link from "next/link";
+import { CheckSquare, Play, Square, Target, X } from "lucide-react";
 import { useStudentPortal } from "./StudentPortalProvider";
 import { useEscapeKey } from "./useEscapeKey";
 
@@ -101,21 +102,33 @@ export function ExamChecklistModal() {
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={() => {
-              setActiveExamModalId(null);
-              navigateToTab("practice", "syllabus");
-              setActivePracticeLaunch({
-                board: exam.board,
-                subject: exam.subject,
-              });
-            }}
-            className="font-display flex w-full items-center justify-center gap-2 rounded-full bg-[#171714] py-3.5 text-sm font-bold text-white transition active:scale-95"
-          >
-            <Target className="h-4 w-4 text-[#F5C518]" aria-hidden="true" />
-            <span>Practice {exam.subject} MCQs</span>
-          </button>
+          <div className="space-y-2">
+            {exam.startHref && (
+              <Link
+                href={exam.startHref}
+                onClick={() => setActiveExamModalId(null)}
+                className="font-display flex w-full items-center justify-center gap-2 rounded-full border-[1.5px] border-[#171714] bg-[#F5C518] py-3.5 text-sm font-bold text-[#171714] transition active:scale-95"
+              >
+                <Play className="h-4 w-4 fill-[#171714]" aria-hidden="true" />
+                <span>Start Assigned Exam</span>
+              </Link>
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                setActiveExamModalId(null);
+                navigateToTab("practice", "syllabus");
+                setActivePracticeLaunch({
+                  board: exam.board,
+                  subject: exam.subject,
+                });
+              }}
+              className="font-display flex w-full items-center justify-center gap-2 rounded-full bg-[#171714] py-3.5 text-sm font-bold text-white transition active:scale-95"
+            >
+              <Target className="h-4 w-4 text-[#F5C518]" aria-hidden="true" />
+              <span>Practice {exam.subject} MCQs</span>
+            </button>
+          </div>
         </div>
       </div>
     </div>

@@ -161,6 +161,8 @@ export interface IncomingExam {
   venue: string;
   pillBgClass: string;
   checklist: ExamChecklistItem[];
+  isLiveAssigned?: boolean;
+  startHref?: string;
 }
 
 export type WeekdayShort = "Mon" | "Tue" | "Wed" | "Thu" | "Fri";

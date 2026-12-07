@@ -159,6 +159,10 @@ function buildTabHref(slug: string, tab: PortalTabId, subTab?: string): string {
   return subTab ? `${path}?tab=${encodeURIComponent(subTab)}` : path;
 }
 
+function safeTrimmedString(value: unknown): string {
+  return typeof value === "string" ? value.trim() : "";
+}
+
 export function StudentPortalProvider({
   slug,
   children,
@@ -171,22 +175,25 @@ export function StudentPortalProvider({
   const { user } = useAuth();
 
   // Derive live student identity with clean fallback to prototype defaults
+  // Note: HSMS may return classLevel.level as a number (e.g. 1) rather than a string.
   const baseStudent = useMemo<StudentProfile>(() => {
+    const rawFirst = safeTrimmedString(currentStudent?.firstName);
+    const rawLast = safeTrimmedString(currentStudent?.lastName);
+    const joinedName = `${rawFirst} ${rawLast}`.trim();
     const fullName =
-      currentStudent
-        ? `${currentStudent.firstName} ${currentStudent.lastName}`.trim()
-        : user?.name?.trim() || DEFAULT_STUDENT_PROFILE.name;
+      joinedName || safeTrimmedString(user?.name) || DEFAULT_STUDENT_PROFILE.name;
     const firstName =
-      currentStudent?.firstName?.trim() ||
-      fullName.split(/\s+/)[0] ||
-      DEFAULT_STUDENT_PROFILE.firstName;
+      rawFirst || fullName.split(/\s+/)[0] || DEFAULT_STUDENT_PROFILE.firstName;
     const className =
-      currentStudent?.classLevel?.name?.trim() || DEFAULT_STUDENT_PROFILE.classLevel;
+      safeTrimmedString(currentStudent?.classLevel?.name) ||
+      DEFAULT_STUDENT_PROFILE.classLevel;
+    const rawLevel = safeTrimmedString(currentStudent?.classLevel?.level);
     const classShort =
-      currentStudent?.classLevel?.level?.trim() ||
+      rawLevel ||
       className.split(" ").slice(0, 2).join(" ") ||
       DEFAULT_STUDENT_PROFILE.classShort;
-    const schoolName = currentOrg?.name?.trim() || DEFAULT_STUDENT_PROFILE.school;
+    const schoolName =
+      safeTrimmedString(currentOrg?.name) || DEFAULT_STUDENT_PROFILE.school;
 
     return {
       ...DEFAULT_STUDENT_PROFILE,
@@ -196,7 +203,9 @@ export function StudentPortalProvider({
       classLevel: className,
       classShort,
       school: schoolName,
-      studentId: currentStudent?.admissionNumber || DEFAULT_STUDENT_PROFILE.studentId,
+      studentId:
+        safeTrimmedString(currentStudent?.admissionNumber) ||
+        DEFAULT_STUDENT_PROFILE.studentId,
     };
   }, [currentOrg?.name, currentStudent, user?.name]);
 
