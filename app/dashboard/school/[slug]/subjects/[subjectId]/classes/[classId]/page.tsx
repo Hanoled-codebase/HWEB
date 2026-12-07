@@ -47,6 +47,8 @@ type SubjectClassResult = {
       profileImage?: string;
     };
     totalScore: number;
+    maxScore?: number | null;
+    percentage?: number | null;
     assessments: StudentPerformanceAssessment[];
   }>;
 };
@@ -82,6 +84,8 @@ function StudentSubjectCard({
     spreadsheetId: record.student.id,
     status: "active" as const,
     totalScore: record.totalScore,
+    maxScore: record.maxScore,
+    percentage: record.percentage,
     assessments: record.assessments,
   };
   const summary = getSubjectPerformanceSummary(subjectLike);
@@ -229,6 +233,8 @@ export default function SubjectClassResultsPage() {
           spreadsheetId: record.student.id,
           status: "active",
           totalScore: record.totalScore,
+          maxScore: record.maxScore,
+          percentage: record.percentage,
           assessments: record.assessments,
         });
         return summary.percentage;
