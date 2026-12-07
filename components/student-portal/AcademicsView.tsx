@@ -12,11 +12,16 @@ import {
   FileText,
   Loader2,
   Minus,
+  Printer,
   Share2,
   TrendingDown,
   TrendingUp,
   X,
 } from "lucide-react";
+import { useOrganization } from "@/hooks/useOrganization";
+import ReportCardPrintModal, {
+  type ReportCardResultItem,
+} from "@/components/results/ReportCardPrintModal";
 import {
   downloadReportCardPdf,
   fetchReportCardPdfBlob,
@@ -66,10 +71,83 @@ function buildCurrentWeekDays(): ReadonlyArray<{ key: WeekdayShort; num: string 
   });
 }
 
+function mapSubjectsForPrintModal(
+  subjects: LiveResultsResponse["subjects"],
+): ReportCardResultItem[] {
+  if (!Array.isArray(subjects)) return [];
+  return subjects.map((sub) => {
+    const score = Math.round(sub.totalScore || 0);
+    let classExercises: number | string | null = null;
+    let assignments: number | string | null = null;
+    let periodicTests: number | string | null = null;
+    let examScore: number | string | null = null;
+
+    if (Array.isArray(sub.categoryBreakdown) && sub.categoryBreakdown.length > 0) {
+      sub.categoryBreakdown.forEach((cat, idx) => {
+        const val = Number.isInteger(cat.normalizedScore)
+          ? cat.normalizedScore
+          : Number(cat.normalizedScore.toFixed(2));
+        const name = (cat.categoryName || "").toLowerCase();
+        if (name.includes("classwork") || name.includes("exercise") || name.includes("ca 1") || name.includes("first ca") || name.includes("cw")) {
+          classExercises = val;
+        } else if (name.includes("assign") || name.includes("homework") || name.includes("ca 2") || name.includes("hw")) {
+          assignments = val;
+        } else if (name.includes("test") || name.includes("ca 3") || name.includes("periodic")) {
+          periodicTests = val;
+        } else if (name.includes("exam")) {
+          examScore = val;
+        } else if (idx === 0 && classExercises === null) {
+          classExercises = val;
+        } else if (idx === 1 && assignments === null) {
+          assignments = val;
+        } else if (idx === 2 && periodicTests === null) {
+          periodicTests = val;
+        } else if (idx === 3 && examScore === null) {
+          examScore = val;
+        }
+      });
+    } else if (Array.isArray(sub.assessments)) {
+      sub.assessments.forEach((a, idx) => {
+        const name = (a.name || "").toLowerCase();
+        if (name.includes("exercise") || name.includes("ca 1") || name.includes("first ca") || name.includes("cw")) {
+          classExercises = a.score;
+        } else if (name.includes("assign") || name.includes("homework") || name.includes("ca 2") || name.includes("hw")) {
+          assignments = a.score;
+        } else if (name.includes("test") || name.includes("ca 3") || name.includes("periodic")) {
+          periodicTests = a.score;
+        } else if (name.includes("exam")) {
+          examScore = a.score;
+        } else if (idx === 0 && classExercises === null) {
+          classExercises = a.score;
+        } else if (idx === 1 && assignments === null) {
+          assignments = a.score;
+        } else if (idx === 2 && periodicTests === null) {
+          periodicTests = a.score;
+        } else if (idx === 3 && examScore === null) {
+          examScore = a.score;
+        }
+      });
+    }
+
+    return {
+      subject: sub.subject.name,
+      score,
+      maxScore:
+        typeof sub.maxScore === "number" && sub.maxScore > 0 ? sub.maxScore : 100,
+      classExercises,
+      assignments,
+      periodicTests,
+      examScore,
+      categoryBreakdown: sub.categoryBreakdown,
+    };
+  });
+}
+
 export function AcademicsView() {
   const searchParams = useSearchParams();
   const initialTab = resolveSubTab(searchParams.get("tab"));
 
+  const { currentOrg, currentStudent } = useOrganization();
   const { slug, student, academics, triggerConfetti, pushLiveNotification } =
     useStudentPortal();
 
@@ -83,7 +161,7 @@ export function AcademicsView() {
   const [selectedDay, setSelectedDay] = useState<WeekdayShort>(todayWeekday);
   const [scoreFilter, setScoreFilter] = useState<ScoreFilter>("All");
 
-  // Live report editions & PDF preview state
+  // Live report editions & PDF / Branded Sheet preview state
   const editions = academics.resultEditions;
   const [selectedEditionKey, setSelectedEditionKey] = useState<string>("");
   const activeEdition: ResultEditionSummary | null = useMemo(
@@ -103,6 +181,7 @@ export function AcademicsView() {
 
   const [pdfBusyAction, setPdfBusyAction] = useState<"view" | "download" | "share" | null>(null);
   const [pdfPreviewUrl, setPdfPreviewUrl] = useState<string | null>(null);
+  const [showBrandedSheet, setShowBrandedSheet] = useState(false);
 
   // Keep query param navigation responsive when deep-linking while already on Academics
   const paramTab = searchParams.get("tab");
@@ -191,6 +270,30 @@ export function AcademicsView() {
   }, [activeEdition, editionResults]);
 
   const resolvedStudentId = editionResults?.student?.id || student.id;
+  const printModalResults = useMemo(
+    () => mapSubjectsForPrintModal(editionResults?.subjects),
+    [editionResults],
+  );
+
+  const printModalStudent = useMemo(
+    () => ({
+      id: resolvedStudentId,
+      firstName:
+        editionResults?.student?.firstName ||
+        currentStudent?.firstName ||
+        student.firstName,
+      lastName:
+        editionResults?.student?.lastName ||
+        currentStudent?.lastName ||
+        student.name.split(" ").slice(1).join(" "),
+      admissionNumber:
+        editionResults?.student?.admissionNumber ||
+        currentStudent?.admissionNumber ||
+        student.studentId,
+      classLevel: editionResults?.student?.classLevel ?? currentStudent?.classLevel ?? null,
+    }),
+    [currentStudent, editionResults, resolvedStudentId, student],
+  );
 
   const buildPdfOptions = () => {
     if (!activeEdition || !resolvedStudentId) return null;
@@ -204,15 +307,32 @@ export function AcademicsView() {
     };
   };
 
-  const handleViewPdf = async () => {
+  /**
+   * Unified View Report Card handler:
+   * - If the edition has a formally published server PDF (`isPublished`), loads it inline
+   *   and falls back seamlessly to the branded ReportCardPrintModal if unavailable.
+   * - If scores exist in spreadsheets before formal TermResult publication (`!isPublished`),
+   *   immediately opens the branded ReportCardPrintModal inside the Student Portal (zero 404!).
+   */
+  const handleViewReportCard = async () => {
+    if (!activeEdition) return;
+    if (!activeEdition.isPublished) {
+      setShowBrandedSheet(true);
+      return;
+    }
     const opts = buildPdfOptions();
-    if (!opts) return;
+    if (!opts) {
+      setShowBrandedSheet(true);
+      return;
+    }
     setPdfBusyAction("view");
     try {
       const blob = await fetchReportCardPdfBlob(opts);
       if (blob) {
         if (pdfPreviewUrl) URL.revokeObjectURL(pdfPreviewUrl);
         setPdfPreviewUrl(URL.createObjectURL(blob));
+      } else {
+        setShowBrandedSheet(true);
       }
     } finally {
       setPdfBusyAction(null);
@@ -231,6 +351,10 @@ export function AcademicsView() {
   };
 
   const handleDownloadPdf = async () => {
+    if (!activeEdition?.isPublished) {
+      setShowBrandedSheet(true);
+      return;
+    }
     const opts = buildPdfOptions();
     if (!opts) return;
     setPdfBusyAction("download");
@@ -238,6 +362,8 @@ export function AcademicsView() {
       const ok = await downloadReportCardPdf(opts);
       if (ok) {
         triggerConfetti(36);
+      } else {
+        setShowBrandedSheet(true);
       }
     } finally {
       setPdfBusyAction(null);
@@ -245,8 +371,27 @@ export function AcademicsView() {
   };
 
   const handleSharePdf = async () => {
+    if (!activeEdition) return;
+    if (!activeEdition.isPublished) {
+      const summary = `${student.school} • ${activeEdition.title} (${activeEdition.academicYear}) — ${student.name}: Average ${reportAverage} (${reportRows.length} subjects)`;
+      if (typeof navigator !== "undefined" && typeof navigator.share === "function") {
+        try {
+          await navigator.share({ title: `${activeEdition.title} — ${student.name}`, text: summary });
+          triggerConfetti(36);
+          return;
+        } catch {
+          // fallback to print sheet
+        }
+      }
+      if (typeof navigator !== "undefined" && navigator.clipboard) {
+        await navigator.clipboard.writeText(summary).catch(() => {});
+      }
+      setShowBrandedSheet(true);
+      return;
+    }
+
     const opts = buildPdfOptions();
-    if (!opts || !activeEdition) return;
+    if (!opts) return;
     setPdfBusyAction("share");
     try {
       const outcome = await shareReportCardPdf(opts);
@@ -495,12 +640,12 @@ export function AcademicsView() {
         </div>
       )}
 
-      {/* OFFICIAL REPORT CARD VIEW (100% LIVE SCHOOL RESULTS + REAL PDF VIEW & SHARE) */}
+      {/* OFFICIAL REPORT CARD VIEW (COHESIVE IN-PORTAL REPORT SHEET + REAL PDF VIEW/SHARE) */}
       {subTab === "report" && (
         <div className="space-y-3.5">
           {editions.length > 0 && activeEdition ? (
             <>
-              {/* Live Published Edition Switcher */}
+              {/* Live Edition Switcher */}
               <div className="no-scrollbar flex gap-2 overflow-x-auto pb-1">
                 {editions.map((ed) => {
                   const active = ed.key === activeEdition.key;
@@ -518,18 +663,16 @@ export function AcademicsView() {
                       <span>
                         {ed.title} • {ed.academicYear}
                       </span>
-                      {ed.isPublished && (
-                        <span className="rounded-full bg-[#171714] px-1.5 py-0.5 text-[9px] font-bold text-[#86EFAC]">
-                          PDF
-                        </span>
-                      )}
+                      <span className="rounded-full bg-[#171714] px-1.5 py-0.5 text-[9px] font-bold text-[#86EFAC]">
+                        {ed.isPublished ? "PDF" : "LIVE"}
+                      </span>
                     </button>
                   );
                 })}
               </div>
 
               <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
-                {/* Hero Summary + Official PDF Actions */}
+                {/* Hero Summary + Official Report Card Actions */}
                 <div className="space-y-3.5 lg:col-span-5">
                   <div className="space-y-3 rounded-[24px] bg-[#171714] p-4 text-white">
                     <div className="flex items-center justify-between gap-2">
@@ -566,15 +709,23 @@ export function AcademicsView() {
                     </div>
                   </div>
 
-                  {/* Primary Official PDF Controls: View PDF, Download PDF, Share PDF */}
+                  {/* Primary Report Card & PDF Controls */}
                   <div className="space-y-2 rounded-[22px] border-[1.5px] border-[#171714] bg-white p-3.5">
-                    <p className="font-display text-xs font-bold uppercase tracking-wider text-[#171714]/70">
-                      Official Branded Report Card PDF
-                    </p>
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="font-display text-xs font-bold uppercase tracking-wider text-[#171714]/70">
+                        {activeEdition.isPublished
+                          ? "Official Published PDF"
+                          : "Branded School Report Sheet"}
+                      </p>
+                      <span className="rounded-full bg-[#C4B5FD]/60 px-2 py-0.5 text-[10px] font-bold text-[#171714]">
+                        {reportRows.length} Subjects
+                      </span>
+                    </div>
+
                     <button
                       type="button"
                       disabled={pdfBusyAction !== null || !resolvedStudentId}
-                      onClick={() => void handleViewPdf()}
+                      onClick={() => void handleViewReportCard()}
                       className="font-display flex min-h-11 w-full items-center justify-center gap-2 rounded-full bg-[#171714] py-3 text-sm font-bold text-white transition active:scale-95 disabled:opacity-60"
                     >
                       {pdfBusyAction === "view" ? (
@@ -582,7 +733,11 @@ export function AcademicsView() {
                       ) : (
                         <Eye className="h-4 w-4 text-[#F5C518]" aria-hidden="true" />
                       )}
-                      <span>View Official PDF</span>
+                      <span>
+                        {activeEdition.isPublished
+                          ? "View Official PDF"
+                          : "View Official Report Sheet"}
+                      </span>
                     </button>
 
                     <div className="grid grid-cols-2 gap-2">
@@ -594,10 +749,14 @@ export function AcademicsView() {
                       >
                         {pdfBusyAction === "download" ? (
                           <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-                        ) : (
+                        ) : activeEdition.isPublished ? (
                           <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                        ) : (
+                          <Printer className="h-3.5 w-3.5" aria-hidden="true" />
                         )}
-                        <span>Download PDF</span>
+                        <span>
+                          {activeEdition.isPublished ? "Download PDF" : "Print / Save PDF"}
+                        </span>
                       </button>
 
                       <button
@@ -611,16 +770,27 @@ export function AcademicsView() {
                         ) : (
                           <Share2 className="h-3.5 w-3.5" aria-hidden="true" />
                         )}
-                        <span>Share PDF</span>
+                        <span>{activeEdition.isPublished ? "Share PDF" : "Share Result"}</span>
                       </button>
                     </div>
 
+                    {activeEdition.isPublished && (
+                      <button
+                        type="button"
+                        onClick={() => setShowBrandedSheet(true)}
+                        className="font-display flex min-h-10 w-full items-center justify-center gap-1.5 rounded-full border border-[#171714]/20 bg-[#FAFAF8] py-2 text-xs font-semibold text-[#171714] transition hover:border-[#171714]"
+                      >
+                        <Printer className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>Open Branded Print Sheet</span>
+                      </button>
+                    )}
+
                     <Link
-                      href={`/dashboard/school/${encodeURIComponent(slug)}/student/results`}
+                      href={`/dashboard/school/${encodeURIComponent(slug)}/student/results/transcript`}
                       className="font-display mt-1 flex min-h-10 w-full items-center justify-center gap-1.5 rounded-full border border-black/15 bg-[#FAFAF8] py-2 text-xs font-semibold text-[#171714] transition hover:border-[#171714]"
                     >
                       <FileText className="h-3.5 w-3.5" aria-hidden="true" />
-                      <span>Open Full Results &amp; Transcript View</span>
+                      <span>View Academic Transcript</span>
                     </Link>
                   </div>
                 </div>
@@ -671,7 +841,7 @@ export function AcademicsView() {
                     ))
                   ) : (
                     <div className="p-6 text-center text-xs text-[#171714]/70">
-                      Subject breakdown is being finalized. Tap <strong>View Official PDF</strong> above to view your published school report sheet.
+                      Subject breakdown is being finalized. Tap the button above to open your school report sheet.
                     </div>
                   )}
                 </div>
@@ -684,19 +854,12 @@ export function AcademicsView() {
               </div>
               <div>
                 <h3 className="font-display text-base font-bold text-[#171714]">
-                  No published report cards yet
+                  No report cards published yet
                 </h3>
                 <p className="mt-1 text-xs text-[#171714]/70">
-                  Once {student.school} approves and publishes your term result, you can view, download, and share the official PDF here.
+                  Once {student.school} approves your term scores, you can view, print, download, and share your report card right here.
                 </p>
               </div>
-              <Link
-                href={`/dashboard/school/${encodeURIComponent(slug)}/student/results`}
-                className="font-display inline-flex min-h-11 items-center gap-1.5 rounded-full bg-[#171714] px-4 py-2.5 text-xs font-bold text-white transition active:scale-95"
-              >
-                <FileText className="h-3.5 w-3.5 text-[#F5C518]" aria-hidden="true" />
-                <span>Check Full Results Page</span>
-              </Link>
             </div>
           )}
         </div>
@@ -774,6 +937,26 @@ export function AcademicsView() {
             </div>
           </div>
         </div>
+      )}
+
+      {/* BRANDED SCHOOL REPORT SHEET MODAL (IN-PORTAL, ZERO OLD-UI DETOUR) */}
+      {showBrandedSheet && activeEdition && (
+        <ReportCardPrintModal
+          orgSlug={slug}
+          orgName={currentOrg?.name || student.school}
+          orgLogo={currentOrg?.logo || undefined}
+          orgAddress={currentOrg?.address || undefined}
+          orgEmail={currentOrg?.email ? `Email: ${currentOrg.email}` : undefined}
+          orgPrimaryColor={currentOrg?.primaryColor}
+          orgSecondaryColor={currentOrg?.secondaryColor}
+          student={printModalStudent}
+          term={activeEdition.academicTerm}
+          academicYear={activeEdition.academicYear}
+          resultType={activeEdition.resultType}
+          isLoadingResults={loadingEdition}
+          results={printModalResults}
+          onClose={() => setShowBrandedSheet(false)}
+        />
       )}
     </div>
   );

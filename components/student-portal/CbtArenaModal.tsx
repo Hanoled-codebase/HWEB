@@ -456,6 +456,18 @@ export function CbtArenaModal() {
               <p className="font-display text-sm font-bold leading-snug text-[#171714]">
                 {currentQuestion.prompt}
               </p>
+              {currentQuestion.diagramUrl && (
+                /* eslint-disable-next-line @next/next/no-img-element */
+                <img
+                  src={currentQuestion.diagramUrl}
+                  alt={`Diagram for speed question ${index + 1}`}
+                  loading="eager"
+                  onError={(e) => {
+                    e.currentTarget.style.display = "none";
+                  }}
+                  className="mt-3 max-h-48 w-full rounded-xl border border-black/10 bg-white object-contain p-1.5"
+                />
+              )}
             </div>
 
             <div className="space-y-2">

@@ -9,14 +9,7 @@ import {
 const StartCbtSchema = z
   .object({
     challengeId: z.string().min(2).max(80),
-    subject: z.enum([
-      "Mathematics",
-      "Physics",
-      "Chemistry",
-      "Biology",
-      "English",
-      "Humanities",
-    ]),
+    subject: z.string().trim().min(2).max(60),
   })
   .strict();
 

@@ -220,16 +220,6 @@
       "count": 2
     }
   },
-  "app/dashboard/school/[slug]/student/invoices/page.tsx": {
-    "react-hooks/immutability": {
-      "count": 2
-    }
-  },
-  "app/dashboard/school/[slug]/student/library/page.tsx": {
-    "react-hooks/preserve-manual-memoization": {
-      "count": 1
-    }
-  },
   "app/dashboard/school/[slug]/student/results/transcript/page.tsx": {
     "@typescript-eslint/no-explicit-any": {
       "count": 1

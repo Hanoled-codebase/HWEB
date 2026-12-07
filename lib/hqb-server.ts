@@ -13,6 +13,7 @@ export interface InternalQuestionRecord {
   options: string[];
   correctIndex: number;
   explanation: string;
+  diagramUrl?: string;
 }
 
 export interface SignedQuestionAnswerEntry {
@@ -45,11 +46,22 @@ interface RawHqbQuestion {
   topic?: string | null;
   question_text?: string;
   options?: RawHqbOption[] | null;
+  has_diagram?: boolean;
+  diagram_url?: string | null;
   correct_answer?: {
     label?: string;
     text?: string | null;
     explanation?: string | null;
   } | null;
+}
+
+const DIAGRAM_REFERENCE_REGEX =
+  /\b(in the diagram|the diagram (?:above|below|shows|represents)|from the diagram|using the diagram|refer to the (?:diagram|figure|graph|chart|table)|the figure (?:above|below)|shown (?:above|below)|represented in the diagram|circuit (?:above|below)|map (?:above|below)|chart (?:above|below)|table (?:above|below))\b|\[see diagram/i;
+
+export function isDiagramQuestion(raw: RawHqbQuestion): boolean {
+  if (raw.has_diagram === true || Boolean(raw.diagram_url)) return true;
+  const text = raw.question_text || "";
+  return DIAGRAM_REFERENCE_REGEX.test(text);
 }
 
 export type HqbSourceTag = "hqb" | "local-hqb" | "fallback";
@@ -109,19 +121,171 @@ const SUBJECT_TO_HQB_SLUGS: Record<string, readonly string[]> = {
   chemistry: ["chemistry"],
   biology: ["biology"],
   english: ["english", "english-language"],
+  "english language": ["english", "english-language"],
   humanities: ["government", "literature-in-english", "civic-education"],
   economics: ["economics"],
   government: ["government"],
   literature: ["literature-in-english"],
+  "literature in english": ["literature-in-english"],
+  "literature-in-english": ["literature-in-english"],
   "civic education": ["civic-education"],
+  "civic-education": ["civic-education"],
   geography: ["geography"],
   accounting: ["accounting"],
   commerce: ["commerce"],
   "agricultural science": ["agricultural-science"],
+  "agricultural-science": ["agricultural-science"],
   "computer studies": ["computer-studies"],
+  "computer-studies": ["computer-studies"],
+  history: ["history"],
+  insurance: ["insurance"],
+  "current affairs": ["current-affairs"],
+  "current-affairs": ["current-affairs"],
   crs: ["christian-religious-studies-crs"],
+  "christian religious studies": ["christian-religious-studies-crs"],
+  "christian-religious-studies-crs": ["christian-religious-studies-crs"],
   irs: ["islamic-religious-studies"],
+  "islamic religious studies": ["islamic-religious-studies"],
+  "islamic-religious-studies": ["islamic-religious-studies"],
 };
+
+const HQB_SLUG_DISPLAY_LABELS: Record<string, string> = {
+  accounting: "Accounting",
+  "agricultural-science": "Agricultural Science",
+  biology: "Biology",
+  chemistry: "Chemistry",
+  "christian-religious-studies-crs": "Christian Religious Studies",
+  "civic-education": "Civic Education",
+  commerce: "Commerce",
+  "computer-studies": "Computer Studies",
+  "current-affairs": "Current Affairs",
+  economics: "Economics",
+  english: "English",
+  geography: "Geography",
+  government: "Government",
+  history: "History",
+  insurance: "Insurance",
+  "islamic-religious-studies": "Islamic Religious Studies",
+  "literature-in-english": "Literature in English",
+  mathematics: "Mathematics",
+  physics: "Physics",
+};
+
+const PRIORITY_SUBJECT_SLUGS = [
+  "mathematics",
+  "english",
+  "physics",
+  "chemistry",
+  "biology",
+  "economics",
+  "government",
+  "literature-in-english",
+];
+
+export function formatHqbSubjectLabel(slug: string): string {
+  const clean = slug.trim().toLowerCase();
+  if (HQB_SLUG_DISPLAY_LABELS[clean]) return HQB_SLUG_DISPLAY_LABELS[clean];
+  return clean
+    .split("-")
+    .filter(Boolean)
+    .map((w) => w[0].toUpperCase() + w.slice(1))
+    .join(" ");
+}
+
+const workerHqbSubjectsCache = new Map<
+  string,
+  { items: Array<{ slug: string; label: string }>; fetchedAt: number }
+>();
+
+/**
+ * Fetches live canonical subjects from HQB /subjects?exam=<board>, cached 30 min per board.
+ */
+export async function fetchHqbSubjects(
+  board?: string,
+): Promise<{ source: HqbSourceTag; subjects: Array<{ slug: string; label: string }> }> {
+  const normalizedBoard = board && board !== "MIXED" ? board.toLowerCase() : "all";
+  const now = Date.now();
+  const cached = workerHqbSubjectsCache.get(normalizedBoard);
+  if (cached && now - cached.fetchedAt < HQB_POOL_CACHE_TTL_MS) {
+    return { source: "hqb", subjects: cached.items };
+  }
+
+  const sortSubjects = (slugs: string[]): Array<{ slug: string; label: string }> => {
+    const unique = Array.from(new Set(slugs.map((s) => s.trim().toLowerCase()).filter(Boolean)));
+    unique.sort((a, b) => {
+      const ia = PRIORITY_SUBJECT_SLUGS.indexOf(a);
+      const ib = PRIORITY_SUBJECT_SLUGS.indexOf(b);
+      if (ia !== -1 && ib !== -1) return ia - ib;
+      if (ia !== -1) return -1;
+      if (ib !== -1) return 1;
+      return formatHqbSubjectLabel(a).localeCompare(formatHqbSubjectLabel(b));
+    });
+    return unique.map((slug) => ({ slug, label: formatHqbSubjectLabel(slug) }));
+  };
+
+  if (process.env.VITEST !== "true") {
+    try {
+      const url =
+        normalizedBoard === "all"
+          ? `${HQB_BASE_URL}/subjects`
+          : `${HQB_BASE_URL}/subjects?exam=${encodeURIComponent(normalizedBoard)}`;
+      const res = await fetch(url, {
+        method: "GET",
+        headers: { Accept: "application/json" },
+        signal: AbortSignal.timeout(HQB_TIMEOUT_MS),
+      });
+      if (res.ok) {
+        const data: unknown = await res.json();
+        if (Array.isArray(data) && data.length > 0) {
+          const formatted = sortSubjects(data.map(String));
+          workerHqbSubjectsCache.set(normalizedBoard, { items: formatted, fetchedAt: now });
+          return { source: "hqb", subjects: formatted };
+        }
+      }
+    } catch {
+      // fall through to local HQB
+    }
+  }
+
+  // Local HQB/parsed scan fallback
+  try {
+    const rootCandidates = [
+      path.resolve(process.cwd(), "..", "HQB", "parsed"),
+      path.resolve(process.cwd(), "HQB", "parsed"),
+    ];
+    const root = rootCandidates.find((dir) => fs.existsSync(dir));
+    if (root) {
+      const dirs = normalizedBoard === "all" ? ["waec", "neco", "jamb"] : [normalizedBoard];
+      const slugs: string[] = [];
+      for (const d of dirs) {
+        const fullDir = path.join(root, d);
+        if (!fs.existsSync(fullDir)) continue;
+        for (const file of fs.readdirSync(fullDir)) {
+          if (!file.endsWith(".json")) continue;
+          const base = file
+            .replace(/\.json$/i, "")
+            .replace(/^(waec|neco|jamb)_/i, "")
+            .replace(/_\d{4}$/, "");
+          if (!base) continue;
+          const slug = base.replace(/_/g, "-").toLowerCase();
+          slugs.push(slug === "english-language" ? "english" : slug);
+        }
+      }
+      if (slugs.length > 0) {
+        const formatted = sortSubjects(slugs);
+        workerHqbSubjectsCache.set(normalizedBoard, { items: formatted, fetchedAt: now });
+        return { source: "local-hqb", subjects: formatted };
+      }
+    }
+  } catch {
+    // fall through to canonical catalog
+  }
+
+  return {
+    source: "fallback",
+    subjects: sortSubjects(Object.keys(HQB_SLUG_DISPLAY_LABELS)),
+  };
+}
 
 const CURATED_FALLBACK_BANK: readonly InternalQuestionRecord[] = [
   {
@@ -349,9 +513,14 @@ function shuffleInPlace<T>(items: T[]): T[] {
 function normalizeRawHqbQuestion(
   raw: RawHqbQuestion,
   displaySubject: string,
-  indexHint: number
+  indexHint: number,
+  excludeDiagrams = true,
 ): InternalQuestionRecord | null {
-  const prompt = (raw.question_text || "").replace(/\s+/g, " ").trim();
+  if (excludeDiagrams && isDiagramQuestion(raw)) return null;
+  const prompt = (raw.question_text || "")
+    .replace(/\[see diagram\/table at source url\]/gi, "")
+    .replace(/\s+/g, " ")
+    .trim();
   if (prompt.length < 10) return null;
   if (raw.paper_type && raw.paper_type !== "objective") return null;
   if (!Array.isArray(raw.options) || raw.options.length < 4) return null;
@@ -394,6 +563,11 @@ function normalizeRawHqbQuestion(
     .digest("hex")
     .slice(0, 12);
 
+  const diagramUrl =
+    typeof raw.diagram_url === "string" && /^https:\/\//i.test(raw.diagram_url.trim())
+      ? raw.diagram_url.trim()
+      : undefined;
+
   return {
     id: `hqb-${hash}-${indexHint}`,
     exam: (raw.exam || "WAEC").toUpperCase(),
@@ -404,6 +578,7 @@ function normalizeRawHqbQuestion(
     options: selectedFour.map((o) => o.text),
     correctIndex,
     explanation,
+    ...(diagramUrl ? { diagramUrl } : {}),
   };
 }
 
@@ -440,6 +615,7 @@ async function fetchFromRemoteHqb(
   const params = new URLSearchParams({
     subject: slug,
     limit: String(poolLimit),
+    exclude_diagrams: "true",
   });
   if (board) {
     params.set("exam", board.toLowerCase());
@@ -677,6 +853,7 @@ export function stripAnswerKeys(
     year: r.year,
     prompt: r.prompt,
     options: [...r.options],
+    ...(r.diagramUrl ? { diagramUrl: r.diagramUrl } : {}),
   }));
 }
 

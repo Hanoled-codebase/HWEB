@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   Check,
   Globe,
@@ -11,9 +11,12 @@ import {
   Users,
   X,
 } from "lucide-react";
-import { createPeerChallengeRoom } from "@/lib/student-portal-data";
-import { MULTIPLAYER_SUBJECT_OPTIONS } from "@/lib/student-portal-constants";
-import type { ChallengeExamBoard } from "@/types/student-portal";
+import {
+  createPeerChallengeRoom,
+  fetchLiveHqbSubjects,
+} from "@/lib/student-portal-data";
+import { CANONICAL_HQB_SUBJECTS } from "@/lib/student-portal-constants";
+import type { ChallengeExamBoard, HqbSubjectOption } from "@/types/student-portal";
 import { useStudentPortal } from "./StudentPortalProvider";
 import { useEscapeKey } from "./useEscapeKey";
 
@@ -54,6 +57,9 @@ export function CreateChallengeModal() {
 
   const [title, setTitle] = useState("");
   const [examBoard, setExamBoard] = useState<ChallengeExamBoard>("WAEC");
+  const [subjectsByBoard, setSubjectsByBoard] = useState<
+    Record<string, HqbSubjectOption[]>
+  >({});
   const [selectedSubjects, setSelectedSubjects] = useState<string[]>(["Mathematics"]);
   const [maxParticipants, setMaxParticipants] = useState<number>(2);
   const [customCapMode, setCustomCapMode] = useState(false);
@@ -62,6 +68,26 @@ export function CreateChallengeModal() {
   const [visibility, setVisibility] = useState<"invite_only" | "school">("invite_only");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!createChallengeModalOpen) return;
+    let cancelled = false;
+    fetchLiveHqbSubjects(examBoard)
+      .then((items) => {
+        if (!cancelled && items.length > 0) {
+          setSubjectsByBoard((prev) => ({ ...prev, [examBoard]: items }));
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [createChallengeModalOpen, examBoard]);
+
+  const availableSubjects = useMemo<readonly HqbSubjectOption[]>(
+    () => subjectsByBoard[examBoard] ?? CANONICAL_HQB_SUBJECTS,
+    [examBoard, subjectsByBoard],
+  );
 
   const close = () => {
     if (submitting) return;
@@ -230,11 +256,12 @@ export function CreateChallengeModal() {
               </span>
             </div>
             <div className="flex flex-wrap gap-1.5">
-              {MULTIPLAYER_SUBJECT_OPTIONS.map((subj) => {
+              {availableSubjects.map((opt) => {
+                const subj = opt.label;
                 const active = selectedSubjects.includes(subj);
                 return (
                   <button
-                    key={subj}
+                    key={opt.slug}
                     type="button"
                     onClick={() => toggleSubject(subj)}
                     className={`font-display inline-flex min-h-9 items-center gap-1 rounded-full border-[1.5px] px-3 py-1 text-xs font-semibold transition ${

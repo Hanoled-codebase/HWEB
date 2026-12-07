@@ -12,13 +12,7 @@ import {
 const PracticeRequestSchema = z
   .object({
     board: z.enum(["WAEC", "NECO", "JAMB"]),
-    subject: z.enum([
-      "Mathematics",
-      "Physics",
-      "Chemistry",
-      "Biology",
-      "English",
-    ]),
+    subject: z.string().trim().min(2).max(60),
     count: z.number().int().min(1).max(10).optional().default(4),
   })
   .strict();
