@@ -4,18 +4,17 @@ import { useRef, useEffect, useState } from "react";
 import { useParams, useRouter, usePathname } from "next/navigation";
 import { useOrganization } from "@/hooks/useOrganization";
 import { useAuth } from "@/hooks/useAuth";
-import { SidebarProvider, SidebarInset, SidebarTrigger } from "@/components/ui/sidebar";
+import { SidebarProvider } from "@/components/ui/sidebar";
 import { AppSidebar } from "@/components/dashboard/AppSidebar";
-import { StudentSidebar } from "@/components/dashboard/StudentSidebar";
 import { HanoledLoader } from "@/components/ui/hanoled-loader";
 
 import { toast } from "sonner";
 import { Menu, ShieldAlert } from "lucide-react";
 import { TooltipProvider } from "@/components/ui/tooltip";
 
-import { StudentMobileFrame, StudentMobileTopBar } from "@/components/dashboard/StudentMobileFrame";
 import { StaffRouteGuard } from "@/components/dashboard/StaffRouteGuard";
-import { StudentRouteGuard } from "@/components/dashboard/StudentRouteGuard";
+import { StudentPortalProvider } from "@/components/student-portal/StudentPortalProvider";
+import { StudentPortalShell } from "@/components/student-portal/StudentPortalShell";
 import { NotificationSheet } from "@/components/dashboard/NotificationSheet";
 import { MobileMenuProvider } from "@/components/dashboard/mobile/MobileMenuProvider";
 import { MobileTopBar } from "@/components/dashboard/mobile/MobileTopBar";
@@ -248,35 +247,9 @@ export default function DashboardLayout({
     return (
       <SchoolThemeProvider>
         <TooltipProvider>
-          <SidebarProvider>
-            <StudentSidebar />
-            <SidebarInset className="bg-slate-50 flex flex-col min-h-screen relative md:overflow-x-hidden">
-              <StudentMobileFrame>
-                {/* Desktop top bar */}
-                <header className="sticky top-0 z-10 hidden h-14 shrink-0 items-center border-b bg-white/85 backdrop-blur-md px-6 md:flex">
-                  <div className="flex w-full items-center justify-between">
-                    <div className="flex items-center gap-2">
-                      <SidebarTrigger className="-ml-1 text-slate-500 hover:text-slate-800" />
-                    </div>
-                    <div className="flex items-center gap-3">
-                      <NotificationSheet />
-                    </div>
-                  </div>
-                </header>
-
-                <StudentMobileTopBar />
-
-                {/* pb-safe-nav (tab bar clearance) is plain CSS that outranks Tailwind padding, so desktop needs ! to drop it. */}
-                <main className="flex-1 px-4 pt-4 pb-safe-nav md:overflow-y-auto md:p-6 md:!pb-6 lg:p-8 lg:!pb-8">
-                  <div key={pathname} className="m-page mx-auto w-full max-w-[1400px]">
-                    <StudentRouteGuard slug={slug}>{children}</StudentRouteGuard>
-                  </div>
-                </main>
-
-                <MobileTabBar />
-              </StudentMobileFrame>
-            </SidebarInset>
-          </SidebarProvider>
+          <StudentPortalProvider slug={slug}>
+            <StudentPortalShell slug={slug}>{children}</StudentPortalShell>
+          </StudentPortalProvider>
         </TooltipProvider>
       </SchoolThemeProvider>
     );

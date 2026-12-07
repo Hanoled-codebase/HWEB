@@ -1,0 +1,702 @@
+import crypto from "crypto";
+import fs from "fs";
+import path from "path";
+import type { SanitizedQuestion } from "@/types/student-portal";
+
+export interface InternalQuestionRecord {
+  id: string;
+  exam: string;
+  subject: string;
+  topic: string;
+  year?: number;
+  prompt: string;
+  options: string[];
+  correctIndex: number;
+  explanation: string;
+}
+
+export interface SignedQuestionAnswerEntry {
+  id: string;
+  correctIndex: number;
+  explanation: string;
+}
+
+export interface SignedSessionPayload {
+  v: 1;
+  mode: "practice" | "cbt";
+  jti: string;
+  challengeId?: string;
+  startedAt: number;
+  expiresAt: number;
+  durationSeconds?: number;
+  answers: SignedQuestionAnswerEntry[];
+}
+
+interface RawHqbOption {
+  label?: string;
+  text?: string;
+}
+
+interface RawHqbQuestion {
+  exam?: string;
+  year?: number;
+  subject?: string;
+  paper_type?: string;
+  topic?: string | null;
+  question_text?: string;
+  options?: RawHqbOption[] | null;
+  correct_answer?: {
+    label?: string;
+    text?: string | null;
+    explanation?: string | null;
+  } | null;
+}
+
+export type HqbSourceTag = "hqb" | "local-hqb" | "fallback";
+
+const HQB_BASE_URL = (
+  process.env.HQB_BASE_URL || "https://hanoled-hqb.vercel.app"
+).replace(/\/$/, "");
+const HQB_TIMEOUT_MS = 3500;
+
+// Ephemeral fallback secret for dev/test when env secret is unset (never a hardcoded string)
+let ephemeralProcessKey: Buffer | null = null;
+function getSigningKey(): Buffer {
+  const configured =
+    process.env.STUDENT_PORTAL_SIGNING_SECRET ||
+    process.env.SESSION_SECRET ||
+    process.env.HCORE_JWT_SECRET;
+  if (configured && configured.length >= 16) {
+    return crypto.createHash("sha256").update(configured).digest();
+  }
+  if (!ephemeralProcessKey) {
+    ephemeralProcessKey = crypto.randomBytes(32);
+  }
+  return ephemeralProcessKey;
+}
+
+// Replay prevention cache for single-use CBT Arena submissions (bounded with TTL sweep)
+const consumedCbtJtis = new Map<string, number>();
+const MAX_CONSUMED_JTIS = 2000;
+
+export function markCbtSessionConsumed(jti: string, expiresAt: number): boolean {
+  const now = Date.now();
+  if (consumedCbtJtis.size >= MAX_CONSUMED_JTIS) {
+    for (const [key, exp] of consumedCbtJtis.entries()) {
+      if (exp <= now) consumedCbtJtis.delete(key);
+    }
+  }
+  if (consumedCbtJtis.has(jti)) {
+    return false;
+  }
+  consumedCbtJtis.set(jti, expiresAt + 60_000);
+  return true;
+}
+
+const SUBJECT_TO_HQB_SLUGS: Record<string, readonly string[]> = {
+  mathematics: ["mathematics"],
+  physics: ["physics"],
+  chemistry: ["chemistry"],
+  biology: ["biology"],
+  english: ["english", "english-language"],
+  humanities: ["government", "literature-in-english", "civic-education"],
+};
+
+const CURATED_FALLBACK_BANK: readonly InternalQuestionRecord[] = [
+  {
+    id: "fb-math-1",
+    exam: "WAEC",
+    subject: "Mathematics",
+    topic: "Quadratic Equations",
+    prompt: "Find the roots of the quadratic equation 2x² - 5x - 3 = 0.",
+    options: ["x = 3 or x = -1/2", "x = -3 or x = 1/2", "x = 3 or x = 1/2", "x = -3 or x = -1/2"],
+    correctIndex: 0,
+    explanation: "Factorizing (2x + 1)(x - 3) = 0 gives x = -1/2 or x = 3.",
+  },
+  {
+    id: "fb-math-2",
+    exam: "JAMB",
+    subject: "Mathematics",
+    topic: "Logarithms",
+    prompt: "If log₁₀(x - 2) = 2, what is the value of x?",
+    options: ["22", "102", "98", "100"],
+    correctIndex: 1,
+    explanation: "Converting to index form: x - 2 = 10² = 100, so x = 102.",
+  },
+  {
+    id: "fb-math-3",
+    exam: "NECO",
+    subject: "Mathematics",
+    topic: "Trigonometry",
+    prompt: "In a right-angled triangle, if sin θ = 3/5, find the value of tan θ.",
+    options: ["4/5", "3/4", "4/3", "5/4"],
+    correctIndex: 1,
+    explanation: "Adjacent = √(5² - 3²) = 4, therefore tan θ = opposite/adjacent = 3/4.",
+  },
+  {
+    id: "fb-math-4",
+    exam: "WAEC",
+    subject: "Mathematics",
+    topic: "Probability",
+    prompt: "A fair die is tossed once. What is the probability of obtaining a prime number?",
+    options: ["1/6", "1/3", "1/2", "2/3"],
+    correctIndex: 2,
+    explanation: "Prime faces are {2, 3, 5}, which is 3 out of 6 outcomes = 1/2.",
+  },
+  {
+    id: "fb-math-5",
+    exam: "WAEC",
+    subject: "Mathematics",
+    topic: "Algebra",
+    prompt: "Evaluate (101.5)² - (100.5)².",
+    options: ["1", "2.02", "20.02", "202"],
+    correctIndex: 3,
+    explanation: "Using difference of two squares: (101.5 + 100.5)(101.5 - 100.5) = 202 × 1 = 202.",
+  },
+  {
+    id: "fb-phys-1",
+    exam: "WAEC",
+    subject: "Physics",
+    topic: "Mechanics",
+    prompt: "A car starts from rest and accelerates uniformly at 4 m/s² for 5 s. Find the distance covered.",
+    options: ["20 m", "40 m", "50 m", "100 m"],
+    correctIndex: 2,
+    explanation: "Using s = ut + ½at²: s = 0 + ½(4)(5²) = 2 × 25 = 50 m.",
+  },
+  {
+    id: "fb-phys-2",
+    exam: "JAMB",
+    subject: "Physics",
+    topic: "Electricity",
+    prompt: "Three resistors of 2 Ω, 3 Ω, and 6 Ω are connected in parallel. What is their combined resistance?",
+    options: ["11 Ω", "1 Ω", "2 Ω", "0.5 Ω"],
+    correctIndex: 1,
+    explanation: "1/R = 1/2 + 1/3 + 1/6 = 6/6 = 1, hence R = 1 Ω.",
+  },
+  {
+    id: "fb-phys-3",
+    exam: "NECO",
+    subject: "Physics",
+    topic: "Waves",
+    prompt: "A wave has a frequency of 50 Hz and a wavelength of 4 m. Calculate its speed.",
+    options: ["12.5 m/s", "54 m/s", "200 m/s", "400 m/s"],
+    correctIndex: 2,
+    explanation: "Wave velocity v = f × λ = 50 × 4 = 200 m/s.",
+  },
+  {
+    id: "fb-phys-4",
+    exam: "JAMB",
+    subject: "Physics",
+    topic: "Power",
+    prompt: "What is the SI unit of electrical power?",
+    options: ["Joule", "Watt", "Volt", "Ampere"],
+    correctIndex: 1,
+    explanation: "Electrical power is measured in Watts (1 W = 1 J/s).",
+  },
+  {
+    id: "fb-chem-1",
+    exam: "WAEC",
+    subject: "Chemistry",
+    topic: "Organic Chemistry",
+    prompt: "Which of the following is the general molecular formula for Alkanes?",
+    options: ["CₙH₂ₙ", "CₙH₂ₙ₊₂", "CₙH₂ₙ₋₂", "CₙH₂ₙ₊₁OH"],
+    correctIndex: 1,
+    explanation: "Alkanes are saturated hydrocarbons with general formula CₙH₂ₙ₊₂.",
+  },
+  {
+    id: "fb-chem-2",
+    exam: "JAMB",
+    subject: "Chemistry",
+    topic: "Acids & Bases",
+    prompt: "A solution with a pH value of 2 is described as ____.",
+    options: ["strongly alkaline", "weakly acidic", "neutral", "strongly acidic"],
+    correctIndex: 3,
+    explanation: "pH values from 1 to 3 indicate a strongly acidic solution.",
+  },
+  {
+    id: "fb-chem-3",
+    exam: "NECO",
+    subject: "Chemistry",
+    topic: "Atomic Structure",
+    prompt: "An element has an atomic number of 11. What is its electronic configuration?",
+    options: ["2, 8, 1", "2, 8, 2", "2, 7, 2", "2, 9"],
+    correctIndex: 0,
+    explanation: "Sodium (Z = 11) fills shells as K=2, L=8, M=1.",
+  },
+  {
+    id: "fb-chem-4",
+    exam: "WAEC",
+    subject: "Chemistry",
+    topic: "Gas Laws",
+    prompt: "Which gas law states that volume is inversely proportional to pressure at constant temperature?",
+    options: ["Charles's Law", "Boyle's Law", "Avogadro's Law", "Dalton's Law"],
+    correctIndex: 1,
+    explanation: "Boyle's Law states P₁V₁ = P₂V₂ at constant temperature.",
+  },
+  {
+    id: "fb-bio-1",
+    exam: "WAEC",
+    subject: "Biology",
+    topic: "Cell Biology",
+    prompt: "Which organelle is known as the powerhouse of the cell because it generates ATP?",
+    options: ["Ribosome", "Chloroplast", "Mitochondrion", "Golgi body"],
+    correctIndex: 2,
+    explanation: "Mitochondria perform cellular respiration to produce ATP.",
+  },
+  {
+    id: "fb-bio-2",
+    exam: "JAMB",
+    subject: "Biology",
+    topic: "Physiology",
+    prompt: "Which blood group is known as the universal donor?",
+    options: ["Group A", "Group B", "Group AB", "Group O"],
+    correctIndex: 3,
+    explanation: "Group O red blood cells lack A and B surface antigens.",
+  },
+  {
+    id: "fb-bio-3",
+    exam: "NECO",
+    subject: "Biology",
+    topic: "Genetics",
+    prompt: "The observable physical traits of an organism are referred to as its ____.",
+    options: ["genotype", "phenotype", "allele", "chromosome"],
+    correctIndex: 1,
+    explanation: "Phenotype is the physical expression of an organism's genes.",
+  },
+  {
+    id: "fb-eng-1",
+    exam: "WAEC",
+    subject: "English",
+    topic: "Lexis & Structure",
+    prompt: "Choose the option nearest in meaning: The principal was ADAMANT about the new rule.",
+    options: ["flexible", "unyielding", "confused", "excited"],
+    correctIndex: 1,
+    explanation: "\"Adamant\" means refusing to be persuaded — synonymous with \"unyielding\".",
+  },
+  {
+    id: "fb-eng-2",
+    exam: "JAMB",
+    subject: "English",
+    topic: "Concord",
+    prompt: "Neither the teacher nor the students ____ present at assembly.",
+    options: ["was", "is", "were", "has been"],
+    correctIndex: 2,
+    explanation: "With \"neither...nor\", the verb agrees with the nearer subject (\"students\", plural).",
+  },
+  {
+    id: "fb-eng-3",
+    exam: "NECO",
+    subject: "English",
+    topic: "Idioms",
+    prompt: "To \"burn the midnight oil\" means to ____.",
+    options: ["waste fuel", "study late into the night", "cook dinner", "attend a party"],
+    correctIndex: 1,
+    explanation: "\"Burn the midnight oil\" is an idiom meaning to study or work late at night.",
+  },
+  {
+    id: "fb-hum-1",
+    exam: "WAEC",
+    subject: "Humanities",
+    topic: "Government",
+    prompt: "In which year did Nigeria become a Republic?",
+    options: ["1960", "1963", "1966", "1979"],
+    correctIndex: 1,
+    explanation: "Nigeria attained Republican status on October 1, 1963.",
+  },
+  {
+    id: "fb-hum-2",
+    exam: "JAMB",
+    subject: "Humanities",
+    topic: "Literature",
+    prompt: "Who authored the classic Nigerian novel \"Things Fall Apart\"?",
+    options: ["Wole Soyinka", "Chinua Achebe", "Chimamanda Adichie", "Cyprian Ekwensi"],
+    correctIndex: 1,
+    explanation: "Chinua Achebe published \"Things Fall Apart\" in 1958.",
+  },
+];
+
+function shuffleInPlace<T>(items: T[]): T[] {
+  for (let i = items.length - 1; i > 0; i--) {
+    const j = crypto.randomInt(0, i + 1);
+    const tmp = items[i];
+    items[i] = items[j];
+    items[j] = tmp;
+  }
+  return items;
+}
+
+function normalizeRawHqbQuestion(
+  raw: RawHqbQuestion,
+  displaySubject: string,
+  indexHint: number
+): InternalQuestionRecord | null {
+  const prompt = (raw.question_text || "").replace(/\s+/g, " ").trim();
+  if (prompt.length < 10) return null;
+  if (raw.paper_type && raw.paper_type !== "objective") return null;
+  if (!Array.isArray(raw.options) || raw.options.length < 4) return null;
+
+  const targetLabel = (raw.correct_answer?.label || "").trim().toUpperCase();
+  if (!targetLabel) return null;
+
+  const cleanOptions: Array<{ label: string; text: string }> = [];
+  for (let i = 0; i < raw.options.length; i++) {
+    const opt = raw.options[i];
+    const label = (opt?.label || "").trim().toUpperCase();
+    const text = (opt?.text || "").replace(/\s+/g, " ").trim();
+    if (label && text) {
+      cleanOptions.push({ label, text });
+    }
+  }
+  if (cleanOptions.length < 4) return null;
+
+  const correctEntry = cleanOptions.find((o) => o.label === targetLabel);
+  if (!correctEntry) return null;
+
+  // Keep 4 crisp A-D options (always retaining the correct option + 3 distractors)
+  let selectedFour = cleanOptions;
+  if (cleanOptions.length > 4) {
+    const distractors = cleanOptions.filter((o) => o.label !== targetLabel).slice(0, 3);
+    selectedFour = [correctEntry, ...distractors];
+    shuffleInPlace(selectedFour);
+  }
+
+  const correctIndex = selectedFour.findIndex((o) => o.label === targetLabel);
+  if (correctIndex < 0) return null;
+
+  const explanation =
+    raw.correct_answer?.explanation?.trim() ||
+    `The correct option is ${String.fromCharCode(65 + correctIndex)} (${correctEntry.text}).`;
+
+  const hash = crypto
+    .createHash("sha256")
+    .update(`${raw.exam || "waec"}|${raw.subject || displaySubject}|${prompt}`)
+    .digest("hex")
+    .slice(0, 12);
+
+  return {
+    id: `hqb-${hash}-${indexHint}`,
+    exam: (raw.exam || "WAEC").toUpperCase(),
+    subject: displaySubject,
+    topic: raw.topic?.trim() || (raw.year ? `${(raw.exam || "HQB").toUpperCase()} ${raw.year}` : "Past Question"),
+    year: typeof raw.year === "number" ? raw.year : undefined,
+    prompt,
+    options: selectedFour.map((o) => o.text),
+    correctIndex,
+    explanation,
+  };
+}
+
+function deduplicateAndPick(
+  records: InternalQuestionRecord[],
+  count: number
+): InternalQuestionRecord[] {
+  const seenPrompts = new Set<string>();
+  const unique: InternalQuestionRecord[] = [];
+  for (let i = 0; i < records.length; i++) {
+    const rec = records[i];
+    const key = rec.prompt.toLowerCase();
+    if (seenPrompts.has(key)) continue;
+    seenPrompts.add(key);
+    unique.push(rec);
+  }
+  shuffleInPlace(unique);
+  return unique.slice(0, count);
+}
+
+async function fetchFromRemoteHqb(
+  slug: string,
+  board: string | undefined,
+  limit: number
+): Promise<RawHqbQuestion[]> {
+  const params = new URLSearchParams({
+    subject: slug,
+    limit: String(limit),
+  });
+  if (board) {
+    params.set("exam", board.toLowerCase());
+  }
+
+  const url = `${HQB_BASE_URL}/questions?${params.toString()}`;
+  const res = await fetch(url, {
+    method: "GET",
+    headers: { Accept: "application/json" },
+    signal: AbortSignal.timeout(HQB_TIMEOUT_MS),
+    cache: "no-store",
+  });
+
+  if (!res.ok) return [];
+  const data: unknown = await res.json();
+  if (Array.isArray(data)) return data as RawHqbQuestion[];
+  if (data && typeof data === "object" && "questions" in data && Array.isArray((data as { questions: unknown }).questions)) {
+    return (data as { questions: RawHqbQuestion[] }).questions;
+  }
+  return [];
+}
+
+function loadFromLocalHqbDisk(
+  slugs: readonly string[],
+  board: string | undefined
+): RawHqbQuestion[] {
+  const rootCandidates = [
+    path.resolve(process.cwd(), "..", "HQB", "parsed"),
+    path.resolve(process.cwd(), "HQB", "parsed"),
+  ];
+  const root = rootCandidates.find((dir) => fs.existsSync(dir));
+  if (!root) return [];
+
+  const boardDirs = board
+    ? [board.toLowerCase(), "waec", "jamb", "neco"]
+    : ["waec", "jamb", "neco"];
+  const seenDirs = new Set<string>();
+  const collected: RawHqbQuestion[] = [];
+  const slugSet = new Set(slugs);
+
+  for (let b = 0; b < boardDirs.length; b++) {
+    const dirName = boardDirs[b];
+    if (seenDirs.has(dirName)) continue;
+    seenDirs.add(dirName);
+
+    const fullDir = path.join(root, dirName);
+    if (!fs.existsSync(fullDir)) continue;
+
+    let files: string[] = [];
+    try {
+      files = fs.readdirSync(fullDir);
+    } catch {
+      continue;
+    }
+
+    for (let f = 0; f < files.length; f++) {
+      const fileName = files[f];
+      if (!fileName.endsWith(".json")) continue;
+      const matchesSlug = Array.from(slugSet).some((s) =>
+        fileName.toLowerCase().includes(s)
+      );
+      if (!matchesSlug) continue;
+
+      try {
+        const parsed: unknown = JSON.parse(
+          fs.readFileSync(path.join(fullDir, fileName), "utf8")
+        );
+        if (Array.isArray(parsed)) {
+          for (let j = 0; j < parsed.length; j++) {
+            collected.push(parsed[j] as RawHqbQuestion);
+          }
+        }
+      } catch {
+        // Skip malformed file
+      }
+      if (collected.length >= 120) return collected;
+    }
+  }
+  return collected;
+}
+
+/**
+ * Fetches live questions from HQB (remote Vercel HQB -> local HQB/parsed -> curated fallback).
+ * Returns internal records ONLY for server-side signing; callers MUST strip answer keys before HTTP response.
+ */
+export async function fetchHqbQuestionSet(params: {
+  subject: string;
+  board?: string;
+  count: number;
+  skipRemote?: boolean;
+}): Promise<{ source: HqbSourceTag; records: InternalQuestionRecord[] }> {
+  const { subject, board, count, skipRemote = false } = params;
+  const slugs = SUBJECT_TO_HQB_SLUGS[subject.toLowerCase()] ?? [
+    subject.toLowerCase(),
+  ];
+
+  // 1. Live remote HQB (parallel slug fetches with a single bounded timeout — Rule 8)
+  if (!skipRemote && process.env.VITEST !== "true") {
+    try {
+      const limitPerSlug = Math.max(25, count * 5);
+      const settled = await Promise.allSettled(
+        slugs.map((slug) => fetchFromRemoteHqb(slug, board, limitPerSlug))
+      );
+      const remoteRaw: RawHqbQuestion[] = [];
+      for (let i = 0; i < settled.length; i++) {
+        const res = settled[i];
+        if (res.status === "fulfilled") {
+          for (let j = 0; j < res.value.length; j++) {
+            remoteRaw.push(res.value[j]);
+          }
+        }
+      }
+
+      if (remoteRaw.length < count && board) {
+        const broadSettled = await Promise.allSettled(
+          slugs.map((slug) => fetchFromRemoteHqb(slug, undefined, limitPerSlug))
+        );
+        for (let i = 0; i < broadSettled.length; i++) {
+          const res = broadSettled[i];
+          if (res.status === "fulfilled") {
+            for (let j = 0; j < res.value.length; j++) {
+              remoteRaw.push(res.value[j]);
+            }
+          }
+        }
+      }
+
+      const normalized: InternalQuestionRecord[] = [];
+      for (let i = 0; i < remoteRaw.length; i++) {
+        const item = normalizeRawHqbQuestion(remoteRaw[i], subject, i);
+        if (item) normalized.push(item);
+      }
+
+      const picked = deduplicateAndPick(normalized, count);
+      if (picked.length >= count) {
+        return { source: "hqb", records: picked };
+      }
+    } catch {
+      // Fall through to local HQB
+    }
+  }
+
+  // 2. Local HQB parsed directory (monorepo/offline fallback)
+  try {
+    const localRaw = loadFromLocalHqbDisk(slugs, board);
+    const normalized: InternalQuestionRecord[] = [];
+    for (let i = 0; i < localRaw.length; i++) {
+      const item = normalizeRawHqbQuestion(localRaw[i], subject, i);
+      if (item) normalized.push(item);
+    }
+    const picked = deduplicateAndPick(normalized, count);
+    if (picked.length >= count) {
+      return { source: "local-hqb", records: picked };
+    }
+  } catch {
+    // Fall through to curated fallback
+  }
+
+  // 3. Curated offline fallback
+  const subjectPool = CURATED_FALLBACK_BANK.filter(
+    (q) => q.subject.toLowerCase() === subject.toLowerCase()
+  );
+  const supplemental = CURATED_FALLBACK_BANK.filter(
+    (q) => q.subject.toLowerCase() !== subject.toLowerCase()
+  );
+  const combined = [...subjectPool, ...supplemental].map((q) => ({ ...q }));
+  return { source: "fallback", records: deduplicateAndPick(combined, count) };
+}
+
+/**
+ * Pillar 2.1 Zero-Trust DTO Projection: strips answer key & explanation before leaving server.
+ */
+export function stripAnswerKeys(
+  records: readonly InternalQuestionRecord[]
+): SanitizedQuestion[] {
+  return records.map((r) => ({
+    id: r.id,
+    exam: r.exam,
+    subject: r.subject,
+    topic: r.topic,
+    year: r.year,
+    prompt: r.prompt,
+    options: [...r.options],
+  }));
+}
+
+export function signSessionPayload(payload: SignedSessionPayload): string {
+  const encoded = Buffer.from(JSON.stringify(payload), "utf8").toString("base64url");
+  const sig = crypto
+    .createHmac("sha256", getSigningKey())
+    .update(encoded)
+    .digest("base64url");
+  return `${encoded}.${sig}`;
+}
+
+export function verifySessionToken(token: string): SignedSessionPayload | null {
+  const parts = token.split(".");
+  if (parts.length !== 2) return null;
+  const [encoded, providedSig] = parts;
+  if (!encoded || !providedSig) return null;
+
+  const expectedSig = crypto
+    .createHmac("sha256", getSigningKey())
+    .update(encoded)
+    .digest("base64url");
+
+  const providedBuf = Buffer.from(providedSig, "utf8");
+  const expectedBuf = Buffer.from(expectedSig, "utf8");
+  if (
+    providedBuf.length !== expectedBuf.length ||
+    !crypto.timingSafeEqual(providedBuf, expectedBuf)
+  ) {
+    return null;
+  }
+
+  try {
+    const parsed = JSON.parse(
+      Buffer.from(encoded, "base64url").toString("utf8")
+    ) as SignedSessionPayload;
+    if (
+      parsed.v !== 1 ||
+      (parsed.mode !== "practice" && parsed.mode !== "cbt") ||
+      !Array.isArray(parsed.answers)
+    ) {
+      return null;
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+export function buildSignedPracticeSession(records: readonly InternalQuestionRecord[]): {
+  sessionToken: string;
+  questions: SanitizedQuestion[];
+} {
+  const now = Date.now();
+  const payload: SignedSessionPayload = {
+    v: 1,
+    mode: "practice",
+    jti: crypto.randomUUID(),
+    startedAt: now,
+    expiresAt: now + 30 * 60 * 1000, // 30m practice window
+    answers: records.map((r) => ({
+      id: r.id,
+      correctIndex: r.correctIndex,
+      explanation: r.explanation,
+    })),
+  };
+
+  return {
+    sessionToken: signSessionPayload(payload),
+    questions: stripAnswerKeys(records),
+  };
+}
+
+export function buildSignedCbtSession(
+  challengeId: string,
+  records: readonly InternalQuestionRecord[],
+  durationSeconds = 45
+): {
+  sessionToken: string;
+  serverStartedAt: number;
+  durationSeconds: number;
+  questions: SanitizedQuestion[];
+} {
+  const now = Date.now();
+  const payload: SignedSessionPayload = {
+    v: 1,
+    mode: "cbt",
+    jti: crypto.randomUUID(),
+    challengeId,
+    startedAt: now,
+    durationSeconds,
+    expiresAt: now + (durationSeconds + 15) * 1000, // 45s round + 15s network grace window
+    answers: records.map((r) => ({
+      id: r.id,
+      correctIndex: r.correctIndex,
+      explanation: r.explanation,
+    })),
+  };
+
+  return {
+    sessionToken: signSessionPayload(payload),
+    serverStartedAt: now,
+    durationSeconds,
+    questions: stripAnswerKeys(records),
+  };
+}

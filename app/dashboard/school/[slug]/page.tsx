@@ -20,7 +20,7 @@ import {
 import Link from "next/link";
 import { apiFetch } from "@/lib/api";
 import { ParentHome } from "@/components/dashboard/mobile/ParentHome";
-import { StudentDashboardView } from "@/components/dashboard/StudentDashboardView";
+import { HomeView } from "@/components/student-portal/HomeView";
 import { AdminMobileDashboard } from "@/components/dashboard/AdminMobileDashboard";
 import { TeachingHome } from "@/components/dashboard/teaching/TeachingHome";
 import { AdminDesktopOverview } from "@/components/dashboard/AdminDesktopOverview";
@@ -198,7 +198,7 @@ export default function DashboardOverviewPage() {
   if (!currentOrg || !user) return null;
 
   if (isStudent) {
-    return <StudentDashboardView orgSlug={currentOrg.slug} />;
+    return <HomeView />;
   }
 
   if (!currentMember) return null;

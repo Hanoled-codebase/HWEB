@@ -13,6 +13,24 @@
   --font-sans: var(--font-sans);
   --font-mono: var(--font-sans);
   --font-heading: var(--font-sans);
+  --font-display: var(--font-display), "Fredoka", sans-serif;
+  --font-portal-sans: var(--font-portal-sans), "Plus Jakarta Sans", sans-serif;
+  --color-portal-bg: #FAFAF8;
+  --color-portal-ink: #171714;
+  --color-portal-gold: #F5C518;
+  --color-portal-backdrop: #ECE9FC;
+  --color-portal-lavender: #C4B5FD;
+  --color-portal-purple: #A78BFA;
+  --color-portal-sky: #BAE6FD;
+  --color-portal-pink: #F9A8D4;
+  --color-portal-mint: #86EFAC;
+  --color-portal-peach: #FED7AA;
+  --color-portal-danger: #F43F5E;
+  --color-portal-danger-dark: #E11D48;
+  --color-portal-mint-ink: #15803D;
+  --color-portal-purple-ink: #6D28D9;
+  --color-portal-sky-ink: #0284C7;
+  --color-portal-orange-ink: #EA580C;
   --color-sidebar-ring: var(--sidebar-ring);
   --color-sidebar-border: var(--sidebar-border);
   --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
@@ -983,4 +1001,178 @@
 
 @media (prefers-reduced-transparency: reduce) {
   .m-glass { background-color: rgb(255 255 255); -webkit-backdrop-filter: none; backdrop-filter: none; }
+}
+
+/* ─────────────────────────────────────────────────────────────────────────────
+   Hanoled Student Portal design system (scoped under .student-portal)
+   Preserves exact prototype colors, Fredoka / Plus Jakarta Sans typography,
+   1.5px dark-outlined Task List cards, rounded bento cards, pure-CSS 3D rings,
+   tactile toggles, and Dynamic Island / XP motion.
+   ───────────────────────────────────────────────────────────────────────────── */
+.student-portal {
+  font-family: var(--font-portal-sans), "Plus Jakarta Sans", sans-serif;
+  color: var(--color-portal-ink);
+  background-color: var(--color-portal-bg);
+  -webkit-tap-highlight-color: transparent;
+}
+
+.student-portal ::selection {
+  background-color: var(--color-portal-gold);
+  color: var(--color-portal-ink);
+}
+
+.student-portal-backdrop {
+  background-color: var(--color-portal-backdrop);
+}
+
+@media (min-width: 1024px) {
+  .student-portal-backdrop {
+    background:
+      radial-gradient(circle at 14% 16%, color-mix(in srgb, var(--color-portal-lavender) 55%, transparent) 0%, transparent 44%),
+      radial-gradient(circle at 86% 84%, color-mix(in srgb, var(--color-portal-gold) 22%, transparent) 0%, transparent 45%),
+      var(--color-portal-backdrop);
+  }
+}
+
+.portal-task-card {
+  border: 1.5px solid var(--color-portal-ink);
+  border-radius: var(--radius-card);
+  transition: transform 0.16s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.16s ease;
+}
+.portal-task-card:active {
+  transform: scale(0.985);
+}
+
+.portal-bento-card {
+  border-radius: 24px;
+  transition: transform 0.18s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.18s ease;
+}
+.portal-bento-card:active {
+  transform: scale(0.975);
+}
+
+/* Pure-CSS 3D Geometric Ring Stack Art for Daily Challenge Hero */
+.portal-geo-ring {
+  position: absolute;
+  border-radius: 9999px;
+  box-shadow:
+    inset 3px 3px 6px rgba(255, 255, 255, 0.55),
+    inset -4px -5px 8px rgba(23, 23, 20, 0.28),
+    0 8px 16px rgba(23, 23, 20, 0.22);
+}
+
+@keyframes portalFadeSlideUp {
+  0% { opacity: 0; transform: translateY(10px) scale(0.985); }
+  100% { opacity: 1; transform: translateY(0) scale(1); }
+}
+.portal-animate-view {
+  animation: portalFadeSlideUp 0.24s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@keyframes portalSlideInRight {
+  0% { opacity: 0; transform: translateX(28px); }
+  100% { opacity: 1; transform: translateX(0); }
+}
+.portal-animate-notif-drawer {
+  animation: portalSlideInRight 0.26s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@keyframes portalSheetSlideUp {
+  0% { opacity: 0; transform: translateY(28px); }
+  100% { opacity: 1; transform: translateY(0); }
+}
+.portal-animate-sheet {
+  animation: portalSheetSlideUp 0.24s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@keyframes portalIslandDrop {
+  0% { opacity: 0; transform: translateY(-20px) scale(0.96); }
+  100% { opacity: 1; transform: translateY(0) scale(1); }
+}
+.portal-animate-island {
+  animation: portalIslandDrop 0.28s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@keyframes portalFloatXP {
+  0% { opacity: 0; transform: translate(-50%, 8px) scale(0.85); }
+  20% { opacity: 1; transform: translate(-50%, -12px) scale(1.04); }
+  80% { opacity: 1; transform: translate(-50%, -44px) scale(1); }
+  100% { opacity: 0; transform: translate(-50%, -60px) scale(0.94); }
+}
+.portal-xp-popup {
+  position: fixed;
+  left: 50%;
+  top: 40%;
+  z-index: 80;
+  pointer-events: none;
+  animation: portalFloatXP 1.05s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@keyframes portalPulseGold {
+  0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--color-portal-gold) 85%, transparent); }
+  70% { box-shadow: 0 0 0 7px transparent; }
+  100% { box-shadow: 0 0 0 0 transparent; }
+}
+.portal-pulse-gold {
+  animation: portalPulseGold 1.7s infinite;
+}
+
+@keyframes portalPulseMint {
+  0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--color-portal-mint) 80%, transparent); }
+  70% { box-shadow: 0 0 0 7px transparent; }
+  100% { box-shadow: 0 0 0 0 transparent; }
+}
+.portal-live-pulse {
+  animation: portalPulseMint 1.6s infinite;
+}
+
+/* Custom Tactile Toggle Switch */
+.portal-toggle-track {
+  width: 46px;
+  height: 26px;
+  border-radius: 9999px;
+  border: 1.5px solid var(--color-portal-ink);
+  position: relative;
+  transition: background-color 0.2s ease;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+.portal-toggle-thumb {
+  width: 18px;
+  height: 18px;
+  border-radius: 9999px;
+  background: var(--color-portal-ink);
+  position: absolute;
+  top: 2.5px;
+  left: 3px;
+  transition: transform 0.2s cubic-bezier(0.16, 1, 0.3, 1), background-color 0.2s ease;
+}
+.portal-toggle-track[data-state="on"] {
+  background-color: var(--color-portal-mint);
+}
+.portal-toggle-track[data-state="on"] .portal-toggle-thumb {
+  transform: translateX(19px);
+}
+.portal-toggle-track[data-state="off"] {
+  background-color: color-mix(in srgb, var(--color-portal-ink) 12%, var(--color-portal-bg));
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .portal-animate-view,
+  .portal-animate-notif-drawer,
+  .portal-animate-sheet,
+  .portal-animate-island,
+  .portal-xp-popup {
+    animation-name: m-fade;
+    animation-duration: 180ms;
+    animation-timing-function: ease-out;
+  }
+  .portal-pulse-gold,
+  .portal-live-pulse {
+    animation: none;
+  }
+  .portal-task-card:active,
+  .portal-bento-card:active {
+    transform: none;
+  }
 }

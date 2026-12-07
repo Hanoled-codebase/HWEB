@@ -1,5 +1,8 @@
 export type StudentNavPath =
   | ""
+  | "/student/academics"
+  | "/student/practice"
+  | "/student/ranks"
   | "/student/homework"
   | "/student/scheme-of-work"
   | "/student/results"
@@ -11,6 +14,9 @@ export type StudentNavPath =
 
 export const ALLOWED_STUDENT_SUBPATHS: readonly string[] = [
   "",
+  "/student/academics",
+  "/student/practice",
+  "/student/ranks",
   "/student/homework",
   "/student/scheme-of-work",
   "/student/results",
