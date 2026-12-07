@@ -30,9 +30,7 @@ import {
   openReportCardPdf,
 } from "@/lib/report-card-download";
 
-import ReportCardPrintModal, {
-  computeNigerianGrade,
-} from "@/components/results/ReportCardPrintModal";
+import ReportCardPrintModal from "@/components/results/ReportCardPrintModal";
 import { ResultsBrandHeader } from "@/components/results/ResultsBrandHeader";
 import { ResultEditionsCatalog } from "@/components/results/ResultEditionsCatalog";
 import { ResultsOverviewKpis } from "@/components/results/ResultsOverviewKpis";
@@ -180,10 +178,22 @@ function toPerformanceSubjects(
         : classLevelName
           ? { name: classLevelName }
           : null,
-      totalScore: match.values.reduce<number>(
-        (sum, value) => sum + (toNumericValue(value) ?? 0),
-        0,
-      ),
+      totalScore:
+        typeof match.totalScore === "number" && Number.isFinite(match.totalScore)
+          ? match.totalScore
+          : match.values.reduce<number>(
+              (sum, value) => sum + (toNumericValue(value) ?? 0),
+              0,
+            ),
+      maxScore:
+        typeof match.maxScore === "number" && Number.isFinite(match.maxScore)
+          ? match.maxScore
+          : null,
+      percentage:
+        typeof match.percentage === "number" && Number.isFinite(match.percentage)
+          ? match.percentage
+          : null,
+      categoryBreakdown: match.categoryBreakdown,
       assessments,
     });
   }
@@ -2595,12 +2605,19 @@ export default function ResultsPage() {
                         ),
                       )
                       .map((r) => {
-                        const total = r.values.reduce<number>(
+                        const rawTotal = r.values.reduce<number>(
                           (sum, val) => sum + (toNumericValue(val) ?? 0),
                           0,
                         );
+                        const total =
+                          typeof r.totalScore === "number" &&
+                          Number.isFinite(r.totalScore)
+                            ? r.totalScore
+                            : typeof r.percentage === "number" &&
+                                Number.isFinite(r.percentage)
+                              ? r.percentage
+                              : rawTotal;
                         const rounded = Math.round(total);
-                        const gradeObj = computeNigerianGrade(rounded);
 
                         const assessmentsList = r.assessments?.length
                           ? r.assessments
@@ -2614,43 +2631,84 @@ export default function ResultsPage() {
                         let periodicTests: number | string | null = null;
                         let examScore: number | string | null = null;
 
-                        assessmentsList.forEach((a, idx) => {
-                          const val = r.values[idx];
-                          const numVal = toNumericValue(val);
-                          const name = (a.name || "").toLowerCase();
+                        if (Array.isArray(r.categoryBreakdown) && r.categoryBreakdown.length > 0) {
+                          r.categoryBreakdown.forEach((cat, idx) => {
+                            const val = Number.isInteger(cat.normalizedScore)
+                              ? cat.normalizedScore
+                              : Number(cat.normalizedScore.toFixed(2));
+                            const name = (cat.categoryName || "").toLowerCase();
+                            if (
+                              name.includes("classwork") ||
+                              name.includes("exercise") ||
+                              name.includes("ca 1") ||
+                              name.includes("first ca") ||
+                              name.includes("cw")
+                            ) {
+                              classExercises = val;
+                            } else if (
+                              name.includes("assign") ||
+                              name.includes("homework") ||
+                              name.includes("ca 2") ||
+                              name.includes("hw")
+                            ) {
+                              assignments = val;
+                            } else if (
+                              name.includes("test") ||
+                              name.includes("ca 3") ||
+                              name.includes("periodic")
+                            ) {
+                              periodicTests = val;
+                            } else if (name.includes("exam")) {
+                              examScore = val;
+                            } else if (idx === 0 && classExercises === null) {
+                              classExercises = val;
+                            } else if (idx === 1 && assignments === null) {
+                              assignments = val;
+                            } else if (idx === 2 && periodicTests === null) {
+                              periodicTests = val;
+                            } else if (idx === 3 && examScore === null) {
+                              examScore = val;
+                            }
+                          });
+                        } else {
+                          assessmentsList.forEach((a, idx) => {
+                            const val = r.values[idx];
+                            const numVal = toNumericValue(val);
+                            const name = (a.name || "").toLowerCase();
 
-                          if (
-                            name.includes("exercise") ||
-                            name.includes("ca 1") ||
-                            name.includes("first ca") ||
-                            name.includes("cw")
-                          ) {
-                            classExercises = numVal ?? val;
-                          } else if (
-                            name.includes("assign") ||
-                            name.includes("homework") ||
-                            name.includes("ca 2") ||
-                            name.includes("hw")
-                          ) {
-                            assignments = numVal ?? val;
-                          } else if (
-                            name.includes("test") ||
-                            name.includes("ca 3") ||
-                            name.includes("periodic")
-                          ) {
-                            periodicTests = numVal ?? val;
-                          } else if (name.includes("exam")) {
-                            examScore = numVal ?? val;
-                          } else if (idx === 0 && classExercises === null) {
-                            classExercises = numVal ?? val;
-                          } else if (idx === 1 && assignments === null) {
-                            assignments = numVal ?? val;
-                          } else if (idx === 2 && periodicTests === null) {
-                            periodicTests = numVal ?? val;
-                          } else if (idx === 3 && examScore === null) {
-                            examScore = numVal ?? val;
-                          }
-                        });
+                            if (
+                              name.includes("exercise") ||
+                              name.includes("ca 1") ||
+                              name.includes("first ca") ||
+                              name.includes("cw")
+                            ) {
+                              classExercises = numVal ?? val;
+                            } else if (
+                              name.includes("assign") ||
+                              name.includes("homework") ||
+                              name.includes("ca 2") ||
+                              name.includes("hw")
+                            ) {
+                              assignments = numVal ?? val;
+                            } else if (
+                              name.includes("test") ||
+                              name.includes("ca 3") ||
+                              name.includes("periodic")
+                            ) {
+                              periodicTests = numVal ?? val;
+                            } else if (name.includes("exam")) {
+                              examScore = numVal ?? val;
+                            } else if (idx === 0 && classExercises === null) {
+                              classExercises = numVal ?? val;
+                            } else if (idx === 1 && assignments === null) {
+                              assignments = numVal ?? val;
+                            } else if (idx === 2 && periodicTests === null) {
+                              periodicTests = numVal ?? val;
+                            } else if (idx === 3 && examScore === null) {
+                              examScore = numVal ?? val;
+                            }
+                          });
+                        }
 
                         const classScoresForSubject = resultGroups
                           .filter(
@@ -2666,6 +2724,18 @@ export default function ResultsPage() {
                                 res.subject?.name === r.subject?.name,
                             );
                             if (!match) return null;
+                            if (
+                              typeof match.totalScore === "number" &&
+                              Number.isFinite(match.totalScore)
+                            ) {
+                              return match.totalScore;
+                            }
+                            if (
+                              typeof match.percentage === "number" &&
+                              Number.isFinite(match.percentage)
+                            ) {
+                              return match.percentage;
+                            }
                             return match.values.reduce<number>(
                               (s, v) => s + (toNumericValue(v) ?? 0),
                               0,
@@ -2685,8 +2755,10 @@ export default function ResultsPage() {
                         return {
                           subject: r.subject?.name || r.title || "Subject",
                           score: rounded,
-                          maxScore: 100,
-                          grade: gradeObj.grade,
+                          maxScore:
+                            typeof r.maxScore === "number" && r.maxScore > 0
+                              ? r.maxScore
+                              : 100,
                           classExercises,
                           assignments,
                           periodicTests,
@@ -2696,6 +2768,7 @@ export default function ResultsPage() {
                             score: toNumericValue(r.values[idx]) ?? r.values[idx] ?? null,
                             maxMarks: typeof a.total === "number" ? a.total : null,
                           })),
+                          categoryBreakdown: r.categoryBreakdown,
                           highestScore,
                           lowestScore,
                         };

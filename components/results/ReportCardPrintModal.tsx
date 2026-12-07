@@ -32,6 +32,14 @@ export interface ReportCardAssessmentScore {
   maxMarks?: number | null;
 }
 
+export interface ReportCardCategoryBreakdownItem {
+  categoryId?: string;
+  categoryName: string;
+  normalizedScore: number;
+  targetWeight: number;
+  percentageYield?: number;
+}
+
 export interface ReportCardResultItem {
   subject: string;
   score: number;
@@ -43,6 +51,7 @@ export interface ReportCardResultItem {
   periodicTests?: number | string | null;
   examScore?: number | string | null;
   assessments?: ReportCardAssessmentScore[];
+  categoryBreakdown?: ReportCardCategoryBreakdownItem[];
   highestScore?: number | string | null;
   lowestScore?: number | string | null;
 }
@@ -115,6 +124,18 @@ type ScoreColumnDef = {
   maxMarks: number;
   isExam: boolean;
 };
+
+export function resolveGradeFromScale(
+  gradeScale: ReadonlyArray<{ grade: string; min: number; max?: number }>,
+  score: number,
+): string {
+  if (!Array.isArray(gradeScale) || gradeScale.length === 0 || !Number.isFinite(score)) {
+    return "—";
+  }
+  const sorted = [...gradeScale].sort((left, right) => right.min - left.min);
+  const match = sorted.find((band) => score >= band.min);
+  return match?.grade || "—";
+}
 
 // 9-point WAEC Nigerian Grading scale
 export function computeNigerianGrade(score: number): {
@@ -452,14 +473,11 @@ export default function ReportCardPrintModal({
         const hasScore =
           match.score !== undefined && match.score !== null && !isNaN(Number(match.score));
         const numericScore = typeof match.score === "number" ? match.score : Number(match.score);
-        const gradeObj = gradeScale.length > 0
-          ? {
-              grade:
-                [...gradeScale]
-                  .sort((left, right) => right.min - left.min)
-                  .find((band) => numericScore >= band.min)?.grade || "—",
-            }
-          : { grade: "—" };
+        const templateGrade = resolveGradeFromScale(gradeScale, numericScore);
+        const resolvedGrade =
+          hasScore && Number.isFinite(numericScore)
+            ? (gradeScale.length > 0 ? templateGrade : match.grade || "—")
+            : "—";
 
         return {
           subject: match.subject,
@@ -488,14 +506,12 @@ export default function ReportCardPrintModal({
               ? match.examScore
               : "—",
           assessments: match.assessments || [],
+          categoryBreakdown: match.categoryBreakdown || [],
           score: hasScore && Number.isFinite(numericScore) ? numericScore : "—",
-          grade:
-            hasScore && Number.isFinite(numericScore)
-              ? match.grade || gradeObj.grade
-              : "—",
+          grade: resolvedGrade,
           remark:
             match.remark ||
-            (hasScore && Number.isFinite(numericScore) ? gradeObj.grade : "—"),
+            (hasScore && Number.isFinite(numericScore) ? resolvedGrade : "—"),
           maxScore: match.maxScore || totalObtainable,
           highestScore: match.highestScore ?? "—",
           lowestScore: match.lowestScore ?? "—",
@@ -514,6 +530,23 @@ export default function ReportCardPrintModal({
     const normalize = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
     const targetKey = normalize(col.key);
     const targetLabel = normalize(col.label);
+    const breakdown = item.categoryBreakdown || [];
+
+    if (breakdown.length > 0) {
+      const matchedCategory = breakdown.find((cat) => {
+        const n = normalize(cat.categoryName || "");
+        return (
+          n === targetKey ||
+          n === targetLabel ||
+          (n.length > 0 && (n.includes(targetLabel) || targetLabel.includes(n)))
+        );
+      });
+      if (matchedCategory && Number.isFinite(matchedCategory.normalizedScore)) {
+        const val = matchedCategory.normalizedScore;
+        return Number.isInteger(val) ? val : Number(val.toFixed(2));
+      }
+    }
+
     const assessments = item.assessments || [];
 
     const matched = assessments.find((a) => {

@@ -12,9 +12,7 @@ import { Button } from "@/components/ui/button";
 import { Download, FileText, BarChart3, Printer } from "lucide-react";
 import { useOrganization } from "@/hooks/useOrganization";
 import { downloadReportCardPdf } from "@/lib/report-card-download";
-import ReportCardPrintModal, {
-  computeNigerianGrade,
-} from "@/components/results/ReportCardPrintModal";
+import ReportCardPrintModal from "@/components/results/ReportCardPrintModal";
 import { ResultsBrandHeader } from "@/components/results/ResultsBrandHeader";
 import { ResultEditionsCatalog } from "@/components/results/ResultEditionsCatalog";
 import {
@@ -29,6 +27,15 @@ type SubjectResult = {
   classLevel: { id: string; name: string } | null;
   status: string;
   totalScore: number;
+  maxScore?: number | null;
+  percentage?: number | null;
+  categoryBreakdown?: Array<{
+    categoryId?: string;
+    categoryName: string;
+    normalizedScore: number;
+    targetWeight: number;
+    percentageYield?: number;
+  }>;
   assessments: Array<{
     name: string;
     total: number;
@@ -565,57 +572,100 @@ export default function StudentResultsPage() {
           isLoadingResults={isSwitchingStage}
           results={data.subjects.map((sub) => {
             const score = Math.round(sub.totalScore || 0);
-            const gradeObj = computeNigerianGrade(score);
 
             let classExercises: number | string | null = null;
             let assignments: number | string | null = null;
             let periodicTests: number | string | null = null;
             let examScore: number | string | null = null;
 
-            (sub.assessments || []).forEach((a, idx) => {
-              const name = (a.name || "").toLowerCase();
-              if (
-                name.includes("exercise") ||
-                name.includes("ca 1") ||
-                name.includes("first ca") ||
-                name.includes("cw")
-              ) {
-                classExercises = a.score;
-              } else if (
-                name.includes("assign") ||
-                name.includes("homework") ||
-                name.includes("ca 2") ||
-                name.includes("hw")
-              ) {
-                assignments = a.score;
-              } else if (
-                name.includes("test") ||
-                name.includes("ca 3") ||
-                name.includes("periodic")
-              ) {
-                periodicTests = a.score;
-              } else if (name.includes("exam")) {
-                examScore = a.score;
-              } else if (idx === 0 && classExercises === null) {
-                classExercises = a.score;
-              } else if (idx === 1 && assignments === null) {
-                assignments = a.score;
-              } else if (idx === 2 && periodicTests === null) {
-                periodicTests = a.score;
-              } else if (idx === 3 && examScore === null) {
-                examScore = a.score;
-              }
-            });
+            if (Array.isArray(sub.categoryBreakdown) && sub.categoryBreakdown.length > 0) {
+              sub.categoryBreakdown.forEach((cat, idx) => {
+                const val = Number.isInteger(cat.normalizedScore)
+                  ? cat.normalizedScore
+                  : Number(cat.normalizedScore.toFixed(2));
+                const name = (cat.categoryName || "").toLowerCase();
+                if (
+                  name.includes("classwork") ||
+                  name.includes("exercise") ||
+                  name.includes("ca 1") ||
+                  name.includes("first ca") ||
+                  name.includes("cw")
+                ) {
+                  classExercises = val;
+                } else if (
+                  name.includes("assign") ||
+                  name.includes("homework") ||
+                  name.includes("ca 2") ||
+                  name.includes("hw")
+                ) {
+                  assignments = val;
+                } else if (
+                  name.includes("test") ||
+                  name.includes("ca 3") ||
+                  name.includes("periodic")
+                ) {
+                  periodicTests = val;
+                } else if (name.includes("exam")) {
+                  examScore = val;
+                } else if (idx === 0 && classExercises === null) {
+                  classExercises = val;
+                } else if (idx === 1 && assignments === null) {
+                  assignments = val;
+                } else if (idx === 2 && periodicTests === null) {
+                  periodicTests = val;
+                } else if (idx === 3 && examScore === null) {
+                  examScore = val;
+                }
+              });
+            } else {
+              (sub.assessments || []).forEach((a, idx) => {
+                const name = (a.name || "").toLowerCase();
+                if (
+                  name.includes("exercise") ||
+                  name.includes("ca 1") ||
+                  name.includes("first ca") ||
+                  name.includes("cw")
+                ) {
+                  classExercises = a.score;
+                } else if (
+                  name.includes("assign") ||
+                  name.includes("homework") ||
+                  name.includes("ca 2") ||
+                  name.includes("hw")
+                ) {
+                  assignments = a.score;
+                } else if (
+                  name.includes("test") ||
+                  name.includes("ca 3") ||
+                  name.includes("periodic")
+                ) {
+                  periodicTests = a.score;
+                } else if (name.includes("exam")) {
+                  examScore = a.score;
+                } else if (idx === 0 && classExercises === null) {
+                  classExercises = a.score;
+                } else if (idx === 1 && assignments === null) {
+                  assignments = a.score;
+                } else if (idx === 2 && periodicTests === null) {
+                  periodicTests = a.score;
+                } else if (idx === 3 && examScore === null) {
+                  examScore = a.score;
+                }
+              });
+            }
 
             return {
               subject: sub.subject.name,
               score,
-              maxScore: 100,
-              grade: gradeObj.grade,
+              maxScore:
+                typeof sub.maxScore === "number" && sub.maxScore > 0
+                  ? sub.maxScore
+                  : 100,
               classExercises,
               assignments,
               periodicTests,
               examScore,
+              categoryBreakdown: sub.categoryBreakdown,
             };
           })}
           onClose={() => setShowPrintModal(false)}

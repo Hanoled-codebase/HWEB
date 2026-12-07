@@ -63,6 +63,14 @@ export type ResultAssessment = {
   total?: number;
 };
 
+export type ResultCategoryBreakdown = {
+  categoryId?: string;
+  categoryName: string;
+  normalizedScore: number;
+  targetWeight: number;
+  percentageYield?: number;
+};
+
 export type ResultSheet = {
   id: string;
   assessments?: ResultAssessment[];
@@ -73,7 +81,10 @@ export type ResultSheet = {
   academicYear?: string | null;
   columns: string[];
   values: Array<string | number | null>;
+  totalScore?: number | null;
+  maxScore?: number | null;
   percentage?: number | null;
+  categoryBreakdown?: ResultCategoryBreakdown[];
   subject?: { id?: string; name?: string | null } | null;
   classLevel?: {
     id?: string;

@@ -9,6 +9,14 @@ export type StudentPerformanceAssessment = {
   percentage?: number | null;
 };
 
+export type StudentPerformanceCategoryBreakdown = {
+  categoryId?: string;
+  categoryName: string;
+  normalizedScore: number;
+  targetWeight: number;
+  percentageYield?: number;
+};
+
 export type StudentPerformanceSubject = {
   spreadsheetId: string;
   status: "pending" | "active" | "inactive";
@@ -23,6 +31,9 @@ export type StudentPerformanceSubject = {
     level?: string | null;
   } | null;
   totalScore: number;
+  maxScore?: number | null;
+  percentage?: number | null;
+  categoryBreakdown?: StudentPerformanceCategoryBreakdown[];
   assessments: StudentPerformanceAssessment[];
 };
 
@@ -159,6 +170,29 @@ export function getSubjectPerformanceSummary(
   const enteredAssessments = subject.assessments.filter((assessment) =>
     hasEnteredScore(assessment.score),
   );
+  const hasNormalizedMax =
+    typeof subject.maxScore === "number" &&
+    Number.isFinite(subject.maxScore) &&
+    subject.maxScore > 0;
+  const hasNormalizedTotal =
+    typeof subject.totalScore === "number" && Number.isFinite(subject.totalScore);
+
+  if (hasNormalizedMax && hasNormalizedTotal && enteredAssessments.length > 0) {
+    const scored = subject.totalScore;
+    const possible = subject.maxScore as number;
+    const percentage =
+      typeof subject.percentage === "number" && Number.isFinite(subject.percentage)
+        ? Number(subject.percentage.toFixed(2))
+        : Number(((scored / possible) * 100).toFixed(2));
+    return {
+      scored,
+      possible,
+      percentage,
+      enteredCount: enteredAssessments.length,
+      totalCount: subject.assessments.length,
+    };
+  }
+
   const scored = enteredAssessments.reduce(
     (sum, assessment) => sum + (getNumericScore(assessment.score) || 0),
     0,
