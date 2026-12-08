@@ -13,6 +13,26 @@ afterEach(() => {
 });
 
 describe("student-portal live data hydration", () => {
+  it("renders Home data without waiting for the HCBT service", async () => {
+    let completeExams: (() => void) | undefined;
+    const pendingExams = new Promise<Awaited<ReturnType<typeof cbtApi.getAssignedExams>>>((resolve) => {
+      completeExams = () => resolve({ schoolExams: [] } as Awaited<ReturnType<typeof cbtApi.getAssignedExams>>);
+    });
+    vi.spyOn(cbtApi, "getAssignedExams").mockReturnValue(pendingExams);
+    const bootstrap = vi.spyOn(api, "apiFetch").mockResolvedValue({
+      student: { id: "stu-home" }, profile: { xp: 45, streakDays: 1 },
+    });
+    const onCoreReady = vi.fn();
+    const loading = fetchLiveStudentPortalBootstrap("greenfield", {
+      identity: "stu-home", view: "home", onCoreReady,
+    });
+    await vi.waitFor(() => expect(onCoreReady).toHaveBeenCalledWith(expect.objectContaining({ xp: 45 })));
+    expect(bootstrap).toHaveBeenCalledWith("/student/greenfield/portal/bootstrap",
+      expect.objectContaining({ params: { view: "home" } }));
+    completeExams?.();
+    await expect(loading).resolves.toMatchObject({ studentId: "stu-home", xp: 45 });
+  });
+
   it("hydrates from /portal/bootstrap with live XP, results editions, and HCBT assigned exams without mock fallback", async () => {
     const apiFetchSpy = vi.spyOn(api, "apiFetch").mockImplementation(async (path: string) => {
       if (path.endsWith("/portal/bootstrap")) {

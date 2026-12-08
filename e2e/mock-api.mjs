@@ -771,6 +771,56 @@ const ROUTES = {
       todayTimetable: [],
       pendingExams: [],
     }]],
+    ["POST", /^\/student\/greenfield\/portal\/challenges$/, (_req, _match, body, user) => {
+      if (!user?.learnerId) return [401, { error: "Sign in to create a room." }];
+      state.peerRoom = {
+        id: "fixture-room", inviteCode: "HNL-FRIEND12", title: body.title || "Mathematics duel",
+        shortName: "Math duel", scope: "Peer", scopeLabel: "Friend Duel", examBoard: body.examBoard,
+        subject: body.subjects[0], subjects: body.subjects, tiers: "JSS 1–3",
+        maxParticipants: body.maxParticipants, durationSeconds: body.durationSeconds,
+        questionsCount: body.questionsCount, participantsCount: 1,
+        cardFillClass: "bg-[#F9A8D4]", creatorName: PUPIL.firstName, creatorSchoolName: ORG.name,
+        visibility: body.visibility, status: "open", entered: true, boardLoaded: true,
+        isPeerRoom: true, isCreator: true, leaderboard: [],
+      };
+      return [201, { challenge: state.peerRoom, inviteCode: state.peerRoom.inviteCode, sharePath: "/challenge/HNL-FRIEND12" }];
+    }],
+    ["GET", /^\/student\/greenfield\/portal\/challenges\/(?:invite\/HNL-FRIEND12|fixture-room\/board)$/, () =>
+      state.peerRoom ? [200, { challenge: state.peerRoom }] : [404, { error: "Room not found." }]],
+    ["POST", /^\/student\/greenfield\/portal\/challenges\/invite\/HNL-FRIEND12\/join$/, () => {
+      if (state.peerResult) return [200, { result: state.peerResult, challenge: state.peerRoom }];
+      state.peerStartedAt ??= Date.now();
+      const questions = Array.from({ length: 5 }, (_, index) => ({
+        id: "room-question-" + index, text: "Choose an option for question " + (index + 1),
+        subject: "Mathematics", board: "WAEC", options: ["First answer", "Second answer"],
+      }));
+      return [200, {
+        attemptId: "fixture-attempt", sessionToken: "fixture-session-token-only",
+        startedAt: state.peerStartedAt, serverNow: Date.now(),
+        expiresAt: state.peerStartedAt + 45_000, durationSeconds: 45,
+        challenge: state.peerRoom, questions,
+      }];
+    }],
+    ["POST", /^\/student\/greenfield\/portal\/challenges\/invite\/HNL-FRIEND12\/submit$/, (_req, _m, body) => {
+      if (body.answers?.length !== 5) return [400, { error: "Five fixture answers required." }];
+      const alreadySaved = Boolean(state.peerResult);
+      state.peerResult ??= {
+        pts: 320, correct: 5, total: 5, accuracy: 100, avgSpeed: "2.0s",
+        speedBonus: 70, elapsedSeconds: 10, timedOut: false, submittedAt: new Date().toISOString(),
+      };
+      state.peerRoom.myAttemptsCount = 1;
+      state.peerRoom.myRank = 1;
+      state.peerRoom.leaderboard = [{
+        studentId: PUPIL.id, name: PUPIL.firstName + " " + PUPIL.lastName,
+        initials: "AO", school: ORG.name, tier: "JSS 1–3", classBadge: "JSS 1",
+        pts: 320, accuracyNum: 100, avgSpeed: "2.0s", attemptsCount: 1, rank: 1, isMe: true,
+      }];
+      return [200, {
+        result: state.peerResult, xpEarned: alreadySaved ? 0 : 40,
+        profile: { xp: 160, streakDays: 3, level: 1, nextLevelXp: 500 },
+        challenge: state.peerRoom,
+      }];
+    }],
     ["GET", /^\/student\/greenfield\/portal\/bootstrap$/, () => [200, {
       student: {
         id: PUPIL.id,
@@ -827,7 +877,7 @@ const ROUTES = {
           { subject: "Mathematics", attempted: 12, correct: 10, studyMinutes: 35, accuracy: 83 },
         ],
       },
-      cbtChallenges: [],
+      cbtChallenges: state.peerRoom ? [state.peerRoom] : [],
       schoolRanks: [],
       notifications: [],
     }]],

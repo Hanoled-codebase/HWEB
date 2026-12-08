@@ -2,9 +2,9 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "next/navigation";
+import { fetchChallengeBoard } from "@/lib/student-portal-data";
 import {
   Calendar,
-  Cpu,
   Crown,
   Link2,
   MoreHorizontal,
@@ -62,6 +62,9 @@ export function RanksView() {
 
   const {
     cbtChallenges,
+    slug,
+    portalLoading,
+    upsertChallengeInState,
     selectedBoardChallengeId,
     setSelectedBoardChallengeId,
     setActiveChallengeSheetId,
@@ -77,6 +80,8 @@ export function RanksView() {
   const [rankSubjectFilter, setRankSubjectFilter] =
     useState<SchoolRankSubject>("Overall");
   const [joinCodeInput, setJoinCodeInput] = useState("");
+  const [boardVersion, setBoardVersion] = useState(0);
+  const [boardError, setBoardError] = useState<{ id: string; message: string } | null>(null);
 
   // Auto-open ChallengeLobbySheet when landing via universal /challenge/[code] link
   const joinParam = searchParams.get("join");
@@ -127,11 +132,30 @@ export function RanksView() {
     [cbtChallenges, selectedBoardChallengeId]
   );
 
+  const boardId = selectedChallenge?.id;
+  useEffect(() => {
+    if (subTab !== "boards" || !boardId) return;
+    const controller = new AbortController();
+    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(7_000)]);
+    void fetchChallengeBoard(slug, { challengeId: boardId }, signal)
+      .then((board) => {
+        if (controller.signal.aborted) return;
+        upsertChallengeInState(board);
+        setBoardError(null);
+      })
+      .catch((error: unknown) => {
+        if (!controller.signal.aborted) {
+          setBoardError({ id: boardId, message: error instanceof Error ? error.message : "Could not load standings." });
+        }
+      });
+    return () => controller.abort();
+  }, [boardId, boardVersion, slug, subTab, upsertChallengeInState]);
+
   const sortedBoard = useMemo(() => {
     if (!selectedChallenge) return [];
-    return [...selectedChallenge.board]
-      .filter((e) => boardTier === "All Levels" || e.tier === boardTier)
-      .sort((a, b) => b.pts - a.pts);
+    return selectedChallenge.board.filter((entry) => entry.played !== false &&
+      (boardTier === "All Levels" || entry.tier === boardTier));
+
   }, [boardTier, selectedChallenge]);
 
   const sortedSchoolRanks = useMemo(() => {
@@ -176,7 +200,7 @@ export function RanksView() {
               role="tab"
               aria-selected={active}
               onClick={() => setSubTab(t.id)}
-              className={`font-display rounded-full py-2 text-xs font-semibold transition ${
+              className={`font-display min-h-11 rounded-full py-2 text-xs font-semibold transition ${
                 active ? "bg-[#171714] text-white shadow-sm" : "text-black/55 hover:text-[#171714]"
               }`}
             >
@@ -351,9 +375,8 @@ export function RanksView() {
                       <div className="flex items-center gap-2.5">
                         <span className="flex items-center gap-1">
                           <Users className="h-3.5 w-3.5" aria-hidden="true" />
-                          {ch.maxParticipants && ch.maxParticipants > 0
-                            ? `${ch.participants}/${ch.maxParticipants}`
-                            : ch.participants}
+                          {ch.boardLoaded ? (ch.maxParticipants
+                            ? `${ch.participants}/${ch.maxParticipants}` : ch.participants) : "—"}
                         </span>
                         <div className="flex -space-x-1.5">
                           {ch.peers.map((p, idx) => (
@@ -388,7 +411,7 @@ export function RanksView() {
       {subTab === "boards" && !selectedChallenge && (
         <div className="rounded-[24px] border-[1.5px] border-dashed border-[#171714]/35 bg-white p-7 text-center">
           <p className="font-display text-sm font-bold text-[#171714]">
-            No active CBT boards yet
+            {portalLoading ? "Loading CBT boards…" : "No active CBT boards yet"}
           </p>
           <p className="mt-1 text-xs text-[#171714]/70">
             Create a friend challenge or join a weekly sprint to see live scores here.
@@ -398,15 +421,23 @@ export function RanksView() {
 
       {subTab === "boards" && selectedChallenge && (
         <div className="space-y-3.5">
-          <div className="flex items-center justify-between">
-            <span className="flex items-center gap-1 rounded-full border border-[#171714] bg-[#C4B5FD] px-3 py-1 text-[10px] font-bold text-[#171714]">
-              <Cpu className="h-3 w-3" aria-hidden="true" />
-              <span>Interactive CBT Data</span>
-            </span>
-            <span className="text-[11px] font-semibold text-black/45">
-              {selectedChallenge.scopeLabel} Board
-            </span>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="font-display text-sm font-bold">{selectedChallenge.scopeLabel} standings</p>
+            <button type="button" className="min-h-11 rounded-full border border-[#171714]/25 bg-white px-3 text-xs font-bold focus-visible:outline-2 focus-visible:outline-offset-2"
+              onClick={() => { setBoardError(null); setBoardVersion((version) => version + 1); }}>
+              Refresh standings
+            </button>
           </div>
+
+          {boardError?.id === selectedChallenge.id && (
+            <p role="alert" className="rounded-xl bg-[#F9A8D4]/40 p-3 text-sm font-semibold">{boardError.message}</p>
+          )}
+          {!selectedChallenge.boardLoaded && boardError?.id !== selectedChallenge.id && (
+            <p role="status" className="rounded-xl bg-[#ECE9FC] p-3 text-sm font-semibold">Loading standings…</p>
+          )}
+          {selectedChallenge.myRank && (
+            <p className="text-sm font-semibold tabular-nums">Your overall rank is #{selectedChallenge.myRank}.</p>
+          )}
 
           <div className="no-scrollbar flex gap-1.5 overflow-x-auto pb-0.5">
             {cbtChallenges.map((c) => {
@@ -415,8 +446,9 @@ export function RanksView() {
                 <button
                   key={c.id}
                   type="button"
+                  aria-pressed={active}
                   onClick={() => setSelectedBoardChallengeId(c.id)}
-                  className={`font-display shrink-0 rounded-full border-[1.5px] px-3 py-1.5 text-xs font-semibold transition ${
+                  className={`font-display min-h-11 shrink-0 rounded-full border-[1.5px] px-3 py-1.5 text-xs font-semibold transition ${
                     active
                       ? "border-[#171714] bg-[#171714] text-[#F5C518]"
                       : "border-black/15 bg-white text-[#171714]"
@@ -435,8 +467,9 @@ export function RanksView() {
                 <button
                   key={t}
                   type="button"
+                  aria-pressed={active}
                   onClick={() => setBoardTier(t)}
-                  className={`font-display rounded-full border-[1.5px] py-1.5 text-[11px] font-semibold transition ${
+                  className={`font-display min-h-11 rounded-full border-[1.5px] py-1.5 text-[11px] font-semibold transition ${
                     active
                       ? "border-[#171714] bg-[#F5C518] text-[#171714]"
                       : "border-black/15 bg-white text-black/60"
@@ -575,7 +608,7 @@ export function RanksView() {
                   key={c}
                   type="button"
                   onClick={() => setRankClassFilter(c)}
-                  className={`font-display shrink-0 rounded-full border-[1.5px] px-3 py-1.5 text-xs font-semibold transition ${
+                  className={`font-display min-h-11 shrink-0 rounded-full border-[1.5px] px-3 py-1.5 text-xs font-semibold transition ${
                     active
                       ? "border-[#171714] bg-[#171714] text-white"
                       : "border-black/15 bg-white text-[#171714]"

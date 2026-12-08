@@ -19,7 +19,7 @@ export type SignInContext = {
 };
 
 export type SignInResult =
-  | { success: true; redirectUrl: string; hcoreToken?: string; hcbtToken?: string | null }
+  | { success: true; redirectUrl: string; userRole?: 'STUDENT' | 'PARENT' | 'STAFF'; hcoreToken?: string; hcbtToken?: string | null }
   | { passwordChangeRequired: true; changeToken: string; context: SignInContext }
   | { error: string; reference?: string; expired?: boolean };
 

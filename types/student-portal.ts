@@ -326,6 +326,8 @@ export interface CbtLeaderboardEntry {
   speed: string;
   avatarBgClass: string;
   isMe?: boolean;
+  played?: boolean;
+  rank?: number | null;
 }
 
 export interface CbtChallenge {
@@ -357,9 +359,13 @@ export interface CbtChallenge {
   isPeerRoom?: boolean;
   status?: string;
   hasLockedQuestions?: boolean;
+  boardLoaded?: boolean;
+  myAttemptsCount?: number;
+  myRank?: number | null;
 }
 
 export interface CreatePeerChallengeInput {
+  requestId?: string;
   title?: string;
   examBoard: ChallengeExamBoard;
   subjects: string[];
@@ -369,15 +375,21 @@ export interface CreatePeerChallengeInput {
   visibility: "invite_only" | "school";
 }
 
-export interface PeerChallengeJoinResponse {
+export type RankedChallengeRound = {
+  challenge: CbtChallenge;
+} & ({
+  attemptId: string;
   sessionToken: string;
   startedAt: number;
+  expiresAt: number;
+  serverNow: number;
   durationSeconds: number;
-  challenge: CbtChallenge;
   questions: SanitizedQuestion[];
-}
+} | {
+  result: CbtAttemptResult;
+});
 
-export interface PeerChallengeSubmitResponse {
+export interface RankedChallengeResult {
   result: CbtAttemptResult;
   xpEarned: number;
   profile: { xp: number; streakDays: number; level: number; nextLevelXp: number };

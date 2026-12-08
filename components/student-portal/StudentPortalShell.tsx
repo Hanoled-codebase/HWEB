@@ -2,23 +2,34 @@
 
 import type { ReactNode } from "react";
 import Link from "next/link";
+import dynamic from "next/dynamic";
 import { usePathname } from "next/navigation";
-import { Flame, GraduationCap, Zap } from "lucide-react";
+import { Flame, GraduationCap, Loader2, Zap } from "lucide-react";
 import { StudentRouteGuard } from "@/components/dashboard/StudentRouteGuard";
 import type { PortalIconName, PortalTabId } from "@/types/student-portal";
-import { CbtArenaModal } from "./CbtArenaModal";
-import { ChallengeDetailSheet } from "./ChallengeDetailSheet";
-import { ChallengeLobbySheet } from "./ChallengeLobbySheet";
 import { ConfettiOverlay } from "./ConfettiOverlay";
-import { CreateChallengeModal } from "./CreateChallengeModal";
 import { DynamicIslandToast } from "./DynamicIslandToast";
-import { ExamChecklistModal } from "./ExamChecklistModal";
-import { NotificationCenterDrawer } from "./NotificationCenterDrawer";
-import { NotificationPrefsModal } from "./NotificationPrefsModal";
 import { PortalIcon } from "./PortalIcon";
-import { PracticeQuizModal } from "./PracticeQuizModal";
 import { ProfileModal, STUDENT_SCHOOL_TOOLS } from "./ProfileModal";
 import { useStudentPortal } from "./StudentPortalProvider";
+
+function OpeningPanel() {
+  return (
+    <div role="status" className="pointer-events-none fixed inset-x-4 bottom-24 z-[94] mx-auto flex w-fit items-center gap-2 rounded-full bg-[#171714] px-4 py-2 text-sm font-semibold text-white shadow-lg">
+      <Loader2 className="size-4 motion-safe:animate-spin" aria-hidden="true" />
+      Opening…
+    </div>
+  );
+}
+
+const CbtArenaModal = dynamic(() => import("./CbtArenaModal").then((module) => module.CbtArenaModal), { loading: OpeningPanel });
+const ChallengeDetailSheet = dynamic(() => import("./ChallengeDetailSheet").then((module) => module.ChallengeDetailSheet), { loading: OpeningPanel });
+const ChallengeLobbySheet = dynamic(() => import("./ChallengeLobbySheet").then((module) => module.ChallengeLobbySheet), { loading: OpeningPanel });
+const CreateChallengeModal = dynamic(() => import("./CreateChallengeModal").then((module) => module.CreateChallengeModal), { loading: OpeningPanel });
+const ExamChecklistModal = dynamic(() => import("./ExamChecklistModal").then((module) => module.ExamChecklistModal), { loading: OpeningPanel });
+const NotificationCenterDrawer = dynamic(() => import("./NotificationCenterDrawer").then((module) => module.NotificationCenterDrawer), { loading: OpeningPanel });
+const NotificationPrefsModal = dynamic(() => import("./NotificationPrefsModal").then((module) => module.NotificationPrefsModal), { loading: OpeningPanel });
+const PracticeQuizModal = dynamic(() => import("./PracticeQuizModal").then((module) => module.PracticeQuizModal), { loading: OpeningPanel });
 
 interface NavTabDef {
   id: PortalTabId;
@@ -66,8 +77,15 @@ export function StudentPortalShell({
   overlays?: ReactNode;
 }) {
   const pathname = usePathname();
-  const { student, unreadCount, setNotifDrawerOpen, setProfileOpen } =
-    useStudentPortal();
+  const {
+    student, unreadCount, setNotifDrawerOpen, setProfileOpen,
+    portalLoading, portalError, refreshPortalBootstrap,
+    profileOpen, activeExamModalId, activePracticeLaunch, activeChallengeSheetId,
+    createChallengeModalOpen, activePeerInviteCode, activeCbtArenaChallengeId, activePeerPlayCode,
+    notifDrawerOpen, notifPrefsOpen,
+  } = useStudentPortal();
+  const arenaKey = activePeerPlayCode || activeCbtArenaChallengeId;
+  const roomOverlayOpen = Boolean(arenaKey || activePeerInviteCode || createChallengeModalOpen);
 
   const activeTab = resolveActiveTab(pathname, slug);
   const basePath = `/dashboard/school/${encodeURIComponent(slug)}`;
@@ -76,7 +94,7 @@ export function StudentPortalShell({
   return (
     <div className="student-portal student-portal-backdrop min-h-[100dvh] w-full text-[#171714]">
       <ConfettiOverlay />
-      <DynamicIslandToast />
+      {!roomOverlayOpen && <DynamicIslandToast />}
 
       <div className="mx-auto flex min-h-[100dvh] w-full max-w-[1440px] lg:gap-6 lg:p-5">
         {/* Desktop Tactile Left Sidebar (lg+) */}
@@ -218,6 +236,15 @@ export function StudentPortalShell({
         {/* Main Scrollable App Surface */}
         <div className="relative flex min-h-[100dvh] min-w-0 flex-1 flex-col bg-[#FAFAF8] lg:min-h-[calc(100dvh-2.5rem)] lg:rounded-[30px] lg:border-[1.5px] lg:border-[#171714] lg:shadow-[0_18px_40px_-20px_rgba(23,23,20,0.22)]">
           <main className="mx-auto w-full max-w-[1080px] flex-1 px-4 pb-[calc(7rem+env(safe-area-inset-bottom,0px))] pt-2 sm:px-6 lg:px-8 lg:pb-10 lg:pt-6">
+            {portalError && (
+              <div className="my-2 flex flex-wrap items-center justify-between gap-2 rounded-xl bg-[#ECE9FC] px-3 py-2 text-sm font-semibold">
+                <p role="status">{portalError}</p>
+                <button type="button" disabled={portalLoading} onClick={() => void refreshPortalBootstrap()}
+                  className="min-h-11 rounded-full bg-[#171714] px-4 text-xs font-bold text-white focus-visible:outline-2 focus-visible:outline-offset-2 disabled:opacity-60">
+                  {portalLoading ? "Refreshing…" : "Refresh portal"}
+                </button>
+              </div>
+            )}
             <StudentRouteGuard slug={slug}>{children}</StudentRouteGuard>
           </main>
         </div>
@@ -253,15 +280,15 @@ export function StudentPortalShell({
         </nav>
       </div>
 
-      <ProfileModal />
-      <ExamChecklistModal />
-      <PracticeQuizModal />
-      <ChallengeDetailSheet />
-      <CreateChallengeModal />
-      <ChallengeLobbySheet />
-      <CbtArenaModal />
-      <NotificationCenterDrawer />
-      <NotificationPrefsModal />
+      {profileOpen && <ProfileModal />}
+      {activeExamModalId && <ExamChecklistModal />}
+      {activePracticeLaunch && <PracticeQuizModal />}
+      {activeChallengeSheetId && <ChallengeDetailSheet />}
+      {createChallengeModalOpen && <CreateChallengeModal />}
+      {activePeerInviteCode && <ChallengeLobbySheet key={activePeerInviteCode} />}
+      {arenaKey && <CbtArenaModal key={arenaKey} />}
+      {notifDrawerOpen && <NotificationCenterDrawer />}
+      {notifPrefsOpen && <NotificationPrefsModal />}
       {overlays}
     </div>
   );

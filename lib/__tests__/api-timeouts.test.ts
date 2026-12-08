@@ -116,6 +116,32 @@ describe("API timeouts and cold-load token hydration", () => {
     expect(seen).toEqual(["http://hcore.test/v1/me"]);
   });
 
+  it("uses one bounded request when standings refresh receives a 401", async () => {
+    vi.resetModules();
+    (globalThis as { window?: unknown }).window = { location: { pathname: "/dashboard/school/greenfield", href: "" } };
+    vi.doMock("../auth-tokens", () => ({
+      COOKIE_AUTH: false,
+      getHcoreToken: () => null,
+      getHcbtToken: () => null,
+      setAuthTokens: vi.fn(),
+    }));
+
+    const fetchMock = vi.fn<typeof fetch>(async () => new Response(JSON.stringify({ error: "Session expired" }), { status: 401 }));
+    globalThis.fetch = fetchMock;
+
+    const { request } = await import("../api");
+    const signal = AbortSignal.timeout(7_000);
+    await expect(request("http://hsms.test", "/student/greenfield/portal/challenges/fixture-room/board", {
+      refreshSession: false,
+      showErrorToast: false,
+      signal,
+    })).rejects.toMatchObject({ status: 401 });
+    expect(fetchMock).toHaveBeenCalledExactlyOnceWith(
+      "http://hsms.test/student/greenfield/portal/challenges/fixture-room/board",
+      expect.objectContaining({ signal }),
+    );
+  });
+
   it("resolves Netlify and custom hanoled.com API origins without falling back to localhost:3001", async () => {
     const prevHsms = process.env.NEXT_PUBLIC_HSMS_URL;
     const prevHcore = process.env.NEXT_PUBLIC_HCORE_URL;

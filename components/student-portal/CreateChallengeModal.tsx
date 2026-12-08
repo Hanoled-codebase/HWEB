@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import * as Dialog from "@radix-ui/react-dialog";
 import {
   Check,
   Globe,
@@ -18,7 +19,6 @@ import {
 import { CANONICAL_HQB_SUBJECTS } from "@/lib/student-portal-constants";
 import type { ChallengeExamBoard, HqbSubjectOption } from "@/types/student-portal";
 import { useStudentPortal } from "./StudentPortalProvider";
-import { useEscapeKey } from "./useEscapeKey";
 
 const BOARDS: ReadonlyArray<{ id: ChallengeExamBoard; label: string }> = [
   { id: "WAEC", label: "WAEC" },
@@ -68,6 +68,8 @@ export function CreateChallengeModal() {
   const [visibility, setVisibility] = useState<"invite_only" | "school">("invite_only");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const inFlight = useRef(false);
+  const lastRequest = useRef<{ key: string; id: string } | null>(null);
 
   useEffect(() => {
     if (!createChallengeModalOpen) return;
@@ -90,24 +92,25 @@ export function CreateChallengeModal() {
   );
 
   const close = () => {
-    if (submitting) return;
+    if (inFlight.current) return;
     setCreateChallengeModalOpen(false);
     setError(null);
   };
 
-  useEscapeKey(createChallengeModalOpen && !submitting, close);
-
   if (!createChallengeModalOpen) return null;
 
-  const toggleSubject = (subj: string) => {
-    setSelectedSubjects((prev) => {
-      if (prev.includes(subj)) {
-        if (prev.length === 1) return prev;
-        return prev.filter((s) => s !== subj);
-      }
-      if (prev.length >= 4) return prev;
-      return [...prev, subj];
-    });
+  const toggleSubject = (subject: string) => {
+    if (selectedSubjects.includes(subject) && selectedSubjects.length === 1) {
+      setError("Keep at least one subject selected.");
+      return;
+    }
+    if (!selectedSubjects.includes(subject) && selectedSubjects.length === 4) {
+      setError("Choose up to four subjects. Remove one to add another.");
+      return;
+    }
+    setError(null);
+    setSelectedSubjects((previous) => previous.includes(subject)
+      ? previous.filter((item) => item !== subject) : [...previous, subject]);
   };
 
   const resolvedCap = customCapMode
@@ -117,22 +120,32 @@ export function CreateChallengeModal() {
   const format = FORMAT_PRESETS[formatIdx] ?? FORMAT_PRESETS[0];
 
   const handleCreate = async () => {
-    if (selectedSubjects.length === 0) {
-      setError("Pick at least 1 subject.");
+    if (inFlight.current) return;
+    const choices = new Set(availableSubjects.map((item) => item.label));
+    if (selectedSubjects.length === 0 || selectedSubjects.some((item) => !choices.has(item))) {
+      setError("Pick subjects available for this exam board.");
       return;
     }
+    if (customCapMode && !/^(?:[2-9]|[1-4][0-9]|50)$/.test(customCapInput.trim())) {
+      setError("Enter a capacity from 2 to 50 players.");
+      return;
+    }
+    if (title.trim() && title.trim().length < 3) {
+      setError("Use at least three characters for the challenge title.");
+      return;
+    }
+    const settings = {
+      ...(title.trim() ? { title: title.trim() } : {}),
+      examBoard, subjects: selectedSubjects, maxParticipants: resolvedCap,
+      durationSeconds: format.durationSeconds, questionsCount: format.questionsCount, visibility,
+    };
+    const key = JSON.stringify(settings);
+    if (lastRequest.current?.key !== key) lastRequest.current = { key, id: crypto.randomUUID() };
+    inFlight.current = true;
     setSubmitting(true);
     setError(null);
     try {
-      const created = await createPeerChallengeRoom(slug, {
-        ...(title.trim().length >= 3 ? { title: title.trim() } : {}),
-        examBoard,
-        subjects: selectedSubjects,
-        maxParticipants: resolvedCap,
-        durationSeconds: format.durationSeconds,
-        questionsCount: format.questionsCount,
-        visibility,
-      });
+      const created = await createPeerChallengeRoom(slug, { ...settings, requestId: lastRequest.current.id });
 
       upsertChallengeInState(created.challenge);
       triggerConfetti(40);
@@ -146,6 +159,7 @@ export function CreateChallengeModal() {
         action: { type: "challengeInvite", code: created.inviteCode },
       });
 
+      lastRequest.current = null;
       setCreateChallengeModalOpen(false);
       setTitle("");
       setActivePeerInviteCode(created.inviteCode);
@@ -156,21 +170,21 @@ export function CreateChallengeModal() {
           : "Could not create challenge room right now. Please retry.",
       );
     } finally {
+      inFlight.current = false;
       setSubmitting(false);
     }
   };
 
   return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="create-challenge-title"
-      onClick={(e) => {
-        if (e.target === e.currentTarget) close();
-      }}
-      className="fixed inset-0 z-[72] flex items-end justify-center bg-[#171714]/60 p-2.5 backdrop-blur-[2px] sm:items-center sm:p-4"
-    >
-      <div className="portal-animate-sheet no-scrollbar max-h-[90dvh] w-full max-w-[490px] overflow-y-auto rounded-[28px] border-[1.5px] border-[#171714] bg-white p-4 shadow-2xl sm:p-5">
+    <Dialog.Root open onOpenChange={(open) => { if (!open) close(); }}>
+      <Dialog.Portal>
+        <Dialog.Overlay className="fixed inset-0 z-[96] bg-[#171714]/60" />
+        <Dialog.Content
+          aria-describedby={undefined}
+          onEscapeKeyDown={(event) => { if (inFlight.current) event.preventDefault(); }}
+          onPointerDownOutside={(event) => { if (inFlight.current) event.preventDefault(); }}
+          className="student-portal fixed inset-x-2.5 bottom-2.5 z-[97] max-h-[calc(100dvh-1.25rem)] overflow-y-auto overscroll-contain rounded-[28px] border-[1.5px] border-[#171714] bg-white p-4 pb-[max(1rem,env(safe-area-inset-bottom))] shadow-2xl sm:bottom-auto sm:left-1/2 sm:top-1/2 sm:w-[min(calc(100vw-2rem),490px)] sm:-translate-x-1/2 sm:-translate-y-1/2 sm:p-5"
+        >
         <div className="space-y-4">
           {/* Header */}
           <div className="flex items-start justify-between gap-2">
@@ -179,12 +193,11 @@ export function CreateChallengeModal() {
                 <Swords className="h-5 w-5" aria-hidden="true" />
               </div>
               <div>
-                <h3
-                  id="create-challenge-title"
+                <Dialog.Title
                   className="font-display text-lg font-bold leading-tight text-[#171714]"
                 >
                   Challenge Friends
-                </h3>
+                </Dialog.Title>
                 <p className="text-xs font-medium text-[#171714]/70">
                   Same locked HQB questions for every player
                 </p>
@@ -193,6 +206,7 @@ export function CreateChallengeModal() {
             <button
               type="button"
               onClick={close}
+              disabled={submitting}
               aria-label="Close create challenge dialog"
               className="flex h-11 w-11 items-center justify-center rounded-full bg-black/5 text-[#171714] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#171714]"
             >
@@ -231,8 +245,17 @@ export function CreateChallengeModal() {
                   <button
                     key={b.id}
                     type="button"
-                    onClick={() => setExamBoard(b.id)}
-                    className={`font-display min-h-10 rounded-full border-[1.5px] text-xs font-bold transition ${
+                    aria-pressed={active}
+                  onClick={() => {
+                    setExamBoard(b.id);
+                    const next = new Set((subjectsByBoard[b.id] ?? CANONICAL_HQB_SUBJECTS).map((item) => item.label));
+                    setSelectedSubjects((previous) => {
+                      const filtered = previous.filter((subject) => next.has(subject));
+                      return filtered.length ? filtered : [...next].slice(0, 1);
+                    });
+                    setError(null);
+                  }}
+                    className={`font-display min-h-11 rounded-full border-[1.5px] text-xs font-bold transition ${
                       active
                         ? "border-[#171714] bg-[#171714] text-[#F5C518]"
                         : "border-black/15 bg-white text-[#171714] hover:border-[#171714]/50"
@@ -263,8 +286,9 @@ export function CreateChallengeModal() {
                   <button
                     key={opt.slug}
                     type="button"
+                    aria-pressed={active}
                     onClick={() => toggleSubject(subj)}
-                    className={`font-display inline-flex min-h-9 items-center gap-1 rounded-full border-[1.5px] px-3 py-1 text-xs font-semibold transition ${
+                    className={`font-display inline-flex min-h-11 items-center gap-1 rounded-full border-[1.5px] px-3 py-1 text-xs font-semibold transition ${
                       active
                         ? "border-[#171714] bg-[#C4B5FD] text-[#171714]"
                         : "border-black/15 bg-[#FAFAF8] text-[#171714]/75 hover:border-[#171714]/45"
@@ -295,7 +319,7 @@ export function CreateChallengeModal() {
                       setCustomCapMode(false);
                       setMaxParticipants(p.count);
                     }}
-                    className={`font-display min-h-10 rounded-full border-[1.5px] px-2.5 text-xs font-bold transition ${
+                    className={`font-display min-h-11 rounded-full border-[1.5px] px-2.5 text-xs font-bold transition ${
                       active
                         ? "border-[#171714] bg-[#F5C518] text-[#171714]"
                         : "border-black/15 bg-white text-[#171714]/80"
@@ -308,7 +332,7 @@ export function CreateChallengeModal() {
               <button
                 type="button"
                 onClick={() => setCustomCapMode(true)}
-                className={`font-display min-h-10 rounded-full border-[1.5px] px-2.5 text-xs font-bold transition ${
+                className={`font-display min-h-11 rounded-full border-[1.5px] px-2.5 text-xs font-bold transition ${
                   customCapMode
                     ? "border-[#171714] bg-[#F5C518] text-[#171714]"
                     : "border-black/15 bg-white text-[#171714]/80"
@@ -349,7 +373,7 @@ export function CreateChallengeModal() {
                     key={f.label}
                     type="button"
                     onClick={() => setFormatIdx(idx)}
-                    className={`font-display min-h-10 rounded-full border-[1.5px] text-xs font-bold transition ${
+                    className={`font-display min-h-11 rounded-full border-[1.5px] text-xs font-bold transition ${
                       active
                         ? "border-[#171714] bg-[#86EFAC] text-[#171714]"
                         : "border-black/15 bg-white text-[#171714]/80"
@@ -405,7 +429,7 @@ export function CreateChallengeModal() {
           </div>
 
           {error && (
-            <p className="rounded-2xl border border-[#E11D48]/30 bg-[#F9A8D4]/35 px-3.5 py-2.5 text-xs font-semibold text-[#171714]">
+            <p role="alert" className="rounded-2xl border border-[#E11D48]/30 bg-[#F9A8D4]/35 px-3.5 py-2.5 text-xs font-semibold text-[#171714]">
               {error}
             </p>
           )}
@@ -417,7 +441,7 @@ export function CreateChallengeModal() {
             className="font-display flex min-h-12 w-full items-center justify-center gap-2 rounded-full bg-[#171714] py-3.5 text-sm font-bold text-white transition active:scale-95 disabled:opacity-60"
           >
             {submitting ? (
-              <Loader2 className="h-4 w-4 animate-spin text-[#F5C518]" aria-hidden="true" />
+              <Loader2 className="h-4 w-4 text-[#F5C518] motion-safe:animate-spin" aria-hidden="true" />
             ) : (
               <Swords className="h-4 w-4 text-[#F5C518]" aria-hidden="true" />
             )}
@@ -426,7 +450,8 @@ export function CreateChallengeModal() {
             </span>
           </button>
         </div>
-      </div>
-    </div>
+        </Dialog.Content>
+      </Dialog.Portal>
+    </Dialog.Root>
   );
 }

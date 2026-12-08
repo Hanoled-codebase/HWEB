@@ -1,58 +1,33 @@
+import { cookies } from "next/headers";
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { buildSignedCbtSession, fetchHqbQuestionSet } from "@/lib/hqb-server";
-import {
-  checkPortalRateLimit,
-  portalRateLimitedResponse,
-} from "@/lib/portal-rate-limit";
+import { getHsmsBaseUrl } from "@/lib/api-endpoints";
 
-const StartCbtSchema = z
-  .object({
-    challengeId: z.string().min(2).max(80),
-    subject: z.string().trim().min(2).max(60),
-  })
-  .strict();
+const requestSchema = z.object({
+  slug: z.string().trim().min(1).max(100),
+  challengeId: z.string().trim().min(1).max(80),
+}).strict();
 
 export async function POST(request: Request) {
-  const rl = checkPortalRateLimit(request, {
-    namespace: "cbt-start",
-    limit: 15,
-    windowMs: 60_000,
-  });
-  if (!rl.allowed) return portalRateLimitedResponse(rl);
+  const session = (await cookies()).get("hcore_session")?.value;
+  if (!session) return NextResponse.json({ error: "Sign in to play a ranked challenge." }, { status: 401 });
+  const input = requestSchema.safeParse(await request.json().catch(() => null));
+  if (!input.success) return NextResponse.json({ error: "Invalid challenge request." }, { status: 400 });
 
-  let body: unknown;
+  const { slug, challengeId } = input.data;
+  const path = `/student/${encodeURIComponent(slug)}/portal/challenges/${encodeURIComponent(challengeId)}/start`;
   try {
-    body = await request.json();
+    const upstream = await fetch(getHsmsBaseUrl() + path, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${session}`, "Content-Type": "application/json" },
+      cache: "no-store",
+      signal: AbortSignal.any([request.signal, AbortSignal.timeout(10_000)]),
+    });
+    return NextResponse.json(await upstream.json(), {
+      status: upstream.status,
+      headers: { "Cache-Control": "private, no-store" },
+    });
   } catch {
-    return NextResponse.json({ error: "INVALID_JSON_BODY" }, { status: 400 });
+    return NextResponse.json({ error: "The challenge service is temporarily unavailable." }, { status: 503 });
   }
-
-  const parsed = StartCbtSchema.safeParse(body);
-  if (!parsed.success) {
-    return NextResponse.json({ error: "INVALID_REQUEST" }, { status: 400 });
-  }
-
-  const { challengeId, subject } = parsed.data;
-  const { source, records } = await fetchHqbQuestionSet({
-    subject,
-    count: 5,
-  });
-
-  const session = buildSignedCbtSession(challengeId, records, 45);
-
-  return NextResponse.json(
-    {
-      source,
-      challengeId,
-      sessionToken: session.sessionToken,
-      serverStartedAt: session.serverStartedAt,
-      durationSeconds: session.durationSeconds,
-      questions: session.questions,
-    },
-    {
-      status: 200,
-      headers: { "Cache-Control": "no-store", ...rl.headers },
-    }
-  );
 }
