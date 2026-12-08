@@ -13,6 +13,7 @@ export default function ChallengeInviteRedirectPage() {
   const { user, isLoading: authLoading, isInitialized, checkAuth } = useAuth();
   const {
     currentOrg,
+    isStudent,
     organizations,
     isLoading: orgLoading,
     hasFetchedOrganizations,
@@ -33,10 +34,16 @@ export default function ChallengeInviteRedirectPage() {
     }
   }, [fetchOrgs, hasFetchedOrganizations, isInitialized, orgLoading, user]);
 
-  const schoolSlug = currentOrg?.slug || organizations[0]?.slug || "";
+  const validCode = /^HNL-[A-Z0-9]{6,12}$/.test(rawCode);
+  const studentSchools = organizations.filter((school) =>
+    school.products?.HSMS?.roles?.some((role) => role.toUpperCase() === "STUDENT"),
+  );
+  const schoolSlug = (isStudent ? currentOrg?.slug : undefined) || studentSchools[0]?.slug ||
+    ((user?.studentId || user?.role?.toUpperCase() === "STUDENT") && organizations.length === 1
+      ? organizations[0].slug : "");
 
   useEffect(() => {
-    if (!isInitialized || authLoading || !rawCode) return;
+    if (!isInitialized || authLoading || !validCode) return;
 
     if (!user) {
       const callbackUrl = encodeURIComponent(`/challenge/${rawCode}`);
@@ -57,18 +64,19 @@ export default function ChallengeInviteRedirectPage() {
     isInitialized,
     orgLoading,
     rawCode,
+    validCode,
     router,
     schoolSlug,
     user,
   ]);
 
   const fallbackMessage = useMemo(() => {
-    if (!rawCode) return "Invalid challenge link.";
+    if (!validCode) return "Invalid challenge link. Ask your friend for a fresh invite.";
     if (isInitialized && !authLoading && user && hasFetchedOrganizations && !orgLoading && !schoolSlug) {
       return "Sign in with a Hanoled student account connected to your school to join this challenge room.";
     }
     return null;
-  }, [authLoading, hasFetchedOrganizations, isInitialized, orgLoading, rawCode, schoolSlug, user]);
+  }, [authLoading, hasFetchedOrganizations, isInitialized, orgLoading, validCode, schoolSlug, user]);
 
   return (
     <div className="flex min-h-[100dvh] items-center justify-center bg-[#ECE9FC] p-4 text-[#171714]">
@@ -77,7 +85,7 @@ export default function ChallengeInviteRedirectPage() {
           {fallbackMessage ? (
             <Swords className="h-6 w-6 text-[#171714]" aria-hidden="true" />
           ) : (
-            <Loader2 className="h-6 w-6 animate-spin text-[#171714]" aria-hidden="true" />
+            <Loader2 className="h-6 w-6 text-[#171714] motion-safe:animate-spin" aria-hidden="true" />
           )}
         </div>
         <div>
@@ -89,7 +97,7 @@ export default function ChallengeInviteRedirectPage() {
               "Connecting you to the locked HQB challenge lobby in your Hanoled Student Portal."}
           </p>
         </div>
-        {fallbackMessage && (
+        {fallbackMessage && validCode && (
           <Link
             href={`/signin?callbackUrl=${encodeURIComponent(`/challenge/${rawCode}`)}`}
             className="inline-flex min-h-11 w-full items-center justify-center rounded-full bg-[#171714] px-4 py-2.5 text-sm font-bold text-white"

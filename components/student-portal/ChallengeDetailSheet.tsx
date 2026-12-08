@@ -11,7 +11,6 @@ export function ChallengeDetailSheet() {
     setActiveChallengeSheetId,
     setActiveCbtArenaChallengeId,
     setSelectedBoardChallengeId,
-    enterChallenge,
     navigateToTab,
   } = useStudentPortal();
 
@@ -94,7 +93,6 @@ export function ChallengeDetailSheet() {
             <button
               type="button"
               onClick={() => {
-                enterChallenge(challenge.id);
                 setActiveChallengeSheetId(null);
                 setActiveCbtArenaChallengeId(challenge.id);
               }}

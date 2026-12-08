@@ -7,6 +7,8 @@ export { HCORE_BASE, HSMS_BASE, EDGE_MODE, HCBT_BASE };
 export type RequestOptions = RequestInit & {
   params?: Record<string, string | number | boolean | undefined>;
   showErrorToast?: boolean;
+  /** Use the current session only for reads that must fit one request deadline. */
+  refreshSession?: boolean;
   /** Internal: set when replaying a request after the access token was refreshed. */
   retried?: boolean;
 };
@@ -204,7 +206,7 @@ function buildHeaders(headers: HeadersInit | undefined, isFormData: boolean) {  
 }
 
 export async function request<T>(baseUrl: string, endpoint: string, options: RequestOptions = {}): Promise<T> {
-  const { params, headers, showErrorToast = true, retried = false, ...rest } = options;
+  const { params, headers, showErrorToast = true, refreshSession = true, retried = false, ...rest } = options;
 
   let url = `${baseUrl}${endpoint}`;
   if (params) {
@@ -232,14 +234,14 @@ export async function request<T>(baseUrl: string, endpoint: string, options: Req
     let token =
       (baseUrl === HCBT_BASE && hcbtToken && !tokenExpiresSoon(hcbtToken) ? hcbtToken : null) ||
       getHcoreToken();
-    if (!token && !COOKIE_AUTH && typeof window !== "undefined" && !EDGE_MODE) {
+    if (!token && refreshSession && !COOKIE_AUTH && typeof window !== "undefined" && !EDGE_MODE) {
       token = await refreshHcoreSession();
     }
     if (token) {
       // HCORE's access token lives one hour. Refresh it before it lapses rather
       // than spending a round trip on a guaranteed 401 — this also keeps the
       // session cookie proxy.ts reads in step while the tab stays open.
-      const usable = tokenExpiresSoon(token) ? await refreshHcoreSession() : token;
+      const usable = refreshSession && tokenExpiresSoon(token) ? await refreshHcoreSession() : token;
       requestHeaders.set("Authorization", `Bearer ${usable || token}`);
     }
   }
@@ -263,7 +265,7 @@ export async function request<T>(baseUrl: string, endpoint: string, options: Req
           if (typeof window !== "undefined" && !window.location.pathname.startsWith("/signin")) {
             window.location.href = "/signin/";
           }
-        } else if (!retried) {
+        } else if (refreshSession && !retried) {
           if (baseUrl === HCBT_BASE && typeof window !== "undefined") {
             try {
               localStorage.removeItem("hanoled_hcbt_token");

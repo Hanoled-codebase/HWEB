@@ -13,6 +13,7 @@ import {
   SUBJECT_VISUAL_META,
 } from "@/lib/student-portal-constants";
 import type {
+  CbtAttemptResult,
   CbtChallenge,
   CbtLeaderboardEntry,
   ChallengeExamBoard,
@@ -30,8 +31,8 @@ import type {
   NotificationPreferences,
   NotificationTimeGroup,
   OfficialAcademicsData,
-  PeerChallengeJoinResponse,
-  PeerChallengeSubmitResponse,
+  RankedChallengeRound,
+  RankedChallengeResult,
   PortalIconName,
   PortalNotification,
   PracticeSubject,
@@ -124,6 +125,8 @@ interface RawBootstrapChallengeEntry {
   avatarBgClass: string;
   pts: number;
   accuracyNum: number;
+  attemptsCount?: number;
+  rank?: number | null;
   avgSpeed: string;
   isMe?: boolean;
 }
@@ -142,7 +145,10 @@ interface RawBootstrapChallenge {
   tiers: string;
   visibility?: string;
   maxParticipants?: number;
-  participantsCount?: number;
+  participantsCount?: number | null;
+  boardLoaded?: boolean;
+  myAttemptsCount?: number;
+  myRank?: number | null;
   durationSeconds?: number;
   questionsCount: number;
   cardFillClass: string;
@@ -299,6 +305,7 @@ interface RawPortalBootstrapResponse {
 
 export interface LivePortalHydrationBundle {
   studentId: string | null;
+  degraded?: boolean;
   xp: number;
   streakDays: number;
   levelTitle: string;
@@ -331,11 +338,28 @@ const SLOT_FILLS = [
 const BOOTSTRAP_CACHE_TTL_MS = 60_000;
 const bootstrapCache = new Map<string, { data: LivePortalHydrationBundle; fetchedAt: number }>();
 
+const bootstrapVersions = new Map<string, number>();
+const inFlightBootstrap = new Map<string, Promise<LivePortalHydrationBundle>>();
+export type PortalView = "home" | "ranks" | "full";
+interface BootstrapOptions {
+  forceRefresh?: boolean;
+  identity?: string;
+  view?: PortalView;
+  onCoreReady?: (bundle: LivePortalHydrationBundle) => void;
+}
+
 export function invalidatePortalBootstrapCache(slug?: string): void {
-  if (slug) {
-    bootstrapCache.delete(slug);
-  } else {
+  if (!slug) {
     bootstrapCache.clear();
+    inFlightBootstrap.clear();
+    return;
+  }
+  bootstrapVersions.set(slug, (bootstrapVersions.get(slug) ?? 0) + 1);
+  const prefix = `${encodeURIComponent(slug)}|`;
+  for (const records of [bootstrapCache, inFlightBootstrap]) {
+    for (const key of records.keys()) {
+      if (key.startsWith(prefix)) records.delete(key);
+    }
   }
 }
 
@@ -636,6 +660,8 @@ export function mapRawChallengeToCbt(raw: RawBootstrapChallenge): CbtChallenge {
         speed: e.avgSpeed,
         avatarBgClass: e.avatarBgClass || "bg-[#C4B5FD]",
         isMe: Boolean(e.isMe),
+        played: e.attemptsCount === undefined ? e.pts > 0 : e.attemptsCount > 0,
+        rank: e.rank,
       }))
     : [];
 
@@ -670,6 +696,9 @@ export function mapRawChallengeToCbt(raw: RawBootstrapChallenge): CbtChallenge {
     isPeerRoom: Boolean(raw.isPeerRoom || raw.inviteCode),
     status: raw.status || "open",
     hasLockedQuestions: Boolean(raw.hasLockedQuestions),
+    boardLoaded: raw.boardLoaded ?? true,
+    myAttemptsCount: raw.myAttemptsCount,
+    myRank: raw.myRank,
   };
 }
 
@@ -960,28 +989,46 @@ export async function fetchLiveHqbSubjects(
  */
 export async function fetchLiveStudentPortalBootstrap(
   slug: string,
-  options?: { forceRefresh?: boolean },
+  options: BootstrapOptions = {},
 ): Promise<LivePortalHydrationBundle> {
-  const now = Date.now();
-  if (!options?.forceRefresh) {
-    const cached = bootstrapCache.get(slug);
-    if (cached && now - cached.fetchedAt < BOOTSTRAP_CACHE_TTL_MS) {
-      return cached.data;
-    }
+  const cacheKey = `${encodeURIComponent(slug)}|${options.identity ?? ""}|${options.view ?? "legacy"}`;
+  const version = bootstrapVersions.get(slug) ?? 0;
+  if (!options.forceRefresh) {
+    const cached = bootstrapCache.get(cacheKey);
+    if (cached && Date.now() - cached.fetchedAt < BOOTSTRAP_CACHE_TTL_MS) return cached.data;
+    const pending = inFlightBootstrap.get(cacheKey);
+    if (pending) return pending;
   }
 
-  const [bootstrapSettled, assignedSettled] = await Promise.allSettled([
+  const pending = loadPortalBootstrap(slug, options);
+  inFlightBootstrap.set(cacheKey, pending);
+  try {
+    const data = await pending;
+    if (!data.degraded && data.studentId && version === (bootstrapVersions.get(slug) ?? 0) &&
+        inFlightBootstrap.get(cacheKey) === pending) {
+      bootstrapCache.set(cacheKey, { data, fetchedAt: Date.now() });
+    }
+    return data;
+  } finally {
+    if (inFlightBootstrap.get(cacheKey) === pending) inFlightBootstrap.delete(cacheKey);
+  }
+}
+
+async function loadPortalBootstrap(slug: string, options: BootstrapOptions): Promise<LivePortalHydrationBundle> {
+  const assigned = options.view === "ranks"
+    ? Promise.resolve<AssignedExam[]>([])
+    : (cbtApi.getAssignedExams(slug) as Promise<{ schoolExams?: AssignedExam[] }>)
+        .then((data) => pendingSchoolExams(data.schoolExams ?? []), () => []);
+  const [bootstrapSettled] = await Promise.allSettled([
     apiFetch<RawPortalBootstrapResponse>(
       `/student/${encodeURIComponent(slug)}/portal/bootstrap`,
-      { showErrorToast: false },
+      {
+        ...(options.view ? { params: { view: options.view } } : {}),
+        showErrorToast: false,
+        signal: AbortSignal.timeout(10_000),
+      },
     ),
-    cbtApi.getAssignedExams(slug) as Promise<{ schoolExams?: AssignedExam[] }>,
   ]);
-
-  const liveAssignedRaw =
-    assignedSettled.status === "fulfilled"
-      ? pendingSchoolExams(assignedSettled.value?.schoolExams ?? [])
-      : [];
 
   if (bootstrapSettled.status === "fulfilled" && bootstrapSettled.value) {
     const b = bootstrapSettled.value;
@@ -990,7 +1037,7 @@ export async function fetchLiveStudentPortalBootstrap(
       prepMap.set(`${item.examRefId}::${item.itemKey}`, Boolean(item.done));
     }
 
-    const incomingExams = mapLivePendingExams(liveAssignedRaw, prepMap);
+    const incomingExams: IncomingExam[] = [];
     const timetable = mapLiveTimetable(b.timetable);
     const { scores, rows } = mapSubjectsToScoresAndRows(b.schoolScores);
 
@@ -1168,8 +1215,22 @@ export async function fetchLiveStudentPortalBootstrap(
       notifications,
     };
 
-    bootstrapCache.set(slug, { data: bundle, fetchedAt: now });
-    return bundle;
+    options.onCoreReady?.(bundle);
+    const assignedExams = mapLivePendingExams(await assigned, prepMap);
+    if (assignedExams.length === 0) return bundle;
+    return {
+      ...bundle,
+      academics: {
+        ...bundle.academics,
+        incomingExams: assignedExams,
+        homeWeekDays: mapBootstrapWeekDays(b.homeWeekDays, assignedExams),
+      },
+    };
+  }
+
+  if (bootstrapSettled.status === "rejected" && bootstrapSettled.reason?.status &&
+      bootstrapSettled.reason.status !== 404) {
+    throw bootstrapSettled.reason;
   }
 
   // Graceful fallback to legacy live HSMS endpoints (still 100% real DB data, zero fake mocks)
@@ -1194,7 +1255,7 @@ export async function fetchLiveStudentPortalBootstrap(
     editionsRes.status === "fulfilled" ? (editionsRes.value?.editions ?? []) : [];
   const rawResults = resultsRes.status === "fulfilled" ? resultsRes.value : null;
   const { scores, rows } = mapSubjectsToScoresAndRows(rawResults?.subjects);
-  const incomingExams = mapLivePendingExams(liveAssignedRaw, new Map());
+  const incomingExams = mapLivePendingExams(await assigned, new Map());
 
   const reportCards = createEmptyReportCards();
   if (rows.length > 0) {
@@ -1224,6 +1285,7 @@ export async function fetchLiveStudentPortalBootstrap(
 
   const fallbackBundle: LivePortalHydrationBundle = {
     studentId: rawResults?.student?.id ?? null,
+    degraded: true,
     xp: 0,
     streakDays: 0,
     levelTitle: "Level 1 Scholar",
@@ -1336,60 +1398,40 @@ export async function persistExamPrepToggle(
   }
 }
 
-export async function persistChallengeEnter(
-  slug: string,
-  challengeId: string,
-): Promise<CbtChallenge | null> {
-  try {
-    const res = await apiFetch<{ challenge: RawBootstrapChallenge }>(
-      `/student/${encodeURIComponent(slug)}/portal/challenges/${encodeURIComponent(challengeId)}/enter`,
-      { method: "POST", showErrorToast: false },
-    );
-    invalidatePortalBootstrapCache(slug);
-    return res?.challenge ? mapRawChallengeToCbt(res.challenge) : null;
-  } catch {
-    return null;
-  }
+type BackendRoundResult = {
+  pts: number;
+  correct: number;
+  total: number;
+  accuracy: number;
+  avgSpeed: string;
+  elapsedSeconds: number;
+  speedBonus: number;
+  timedOut: boolean;
+  submittedAt: string;
+};
+
+type RankedRoomRef = { code: string } | { challengeId: string };
+
+function challengePath(slug: string, room: RankedRoomRef): string {
+  const reference = "code" in room
+    ? `invite/${encodeURIComponent(room.code.trim().toUpperCase())}`
+    : encodeURIComponent(room.challengeId);
+  return `/student/${encodeURIComponent(slug)}/portal/challenges/${reference}`;
 }
 
-export async function persistChallengeAttempt(
-  slug: string,
-  challengeId: string,
-  payload: {
-    pts: number;
-    correct: number;
-    total: number;
-    avgSpeed: string;
-    subject?: string;
-    examBoard?: ChallengeExamBoard;
-  },
-): Promise<{
-  xpEarned: number;
-  profile: { xp: number; streakDays: number; level: number; nextLevelXp: number };
-  challenge: CbtChallenge;
-} | null> {
-  try {
-    const res = await apiFetch<{
-      xpEarned: number;
-      profile: { xp: number; streakDays: number; level: number; nextLevelXp: number };
-      challenge: RawBootstrapChallenge;
-    }>(
-      `/student/${encodeURIComponent(slug)}/portal/challenges/${encodeURIComponent(challengeId)}/attempt`,
-      {
-        method: "POST",
-        body: JSON.stringify(payload),
-        showErrorToast: false,
-      },
-    );
-    invalidatePortalBootstrapCache(slug);
-    return {
-      xpEarned: res.xpEarned,
-      profile: res.profile,
-      challenge: mapRawChallengeToCbt(res.challenge),
-    };
-  } catch {
-    return null;
-  }
+function mapRankedResult(challengeId: string, result: BackendRoundResult): CbtAttemptResult {
+  return {
+    challengeId,
+    correctCount: result.correct,
+    totalQuestions: result.total,
+    accuracy: result.accuracy,
+    speedBonus: result.speedBonus,
+    totalPts: result.pts,
+    avgSpeed: result.avgSpeed,
+    elapsedSeconds: result.elapsedSeconds,
+    timedOut: result.timedOut,
+    submittedAt: result.submittedAt,
+  };
 }
 
 export async function createPeerChallengeRoom(
@@ -1404,120 +1446,93 @@ export async function createPeerChallengeRoom(
     method: "POST",
     body: JSON.stringify(payload),
     showErrorToast: false,
+    signal: AbortSignal.timeout(12_000),
   });
   invalidatePortalBootstrapCache(slug);
-  return {
-    challenge: mapRawChallengeToCbt(res.challenge),
-    inviteCode: res.inviteCode,
-    sharePath: res.sharePath,
-  };
+  return { ...res, challenge: mapRawChallengeToCbt(res.challenge) };
 }
 
-export async function fetchPeerChallengeByCode(
+export async function fetchChallengeBoard(
   slug: string,
-  code: string,
+  room: RankedRoomRef,
+  signal: AbortSignal = AbortSignal.timeout(7_000),
 ): Promise<CbtChallenge> {
-  const res = await apiFetch<{ challenge: RawBootstrapChallenge }>(
-    `/student/${encodeURIComponent(slug)}/portal/challenges/invite/${encodeURIComponent(code.trim().toUpperCase())}`,
-    { showErrorToast: false },
-  );
+  const path = challengePath(slug, room) + ("code" in room ? "" : "/board");
+  const res = await apiFetch<{ challenge: RawBootstrapChallenge }>(path, {
+    showErrorToast: false,
+    refreshSession: false,
+    signal,
+  });
   return mapRawChallengeToCbt(res.challenge);
 }
 
-export async function joinPeerChallengeByCode(
+export async function openRankedChallenge(
   slug: string,
-  code: string,
-): Promise<PeerChallengeJoinResponse> {
+  room: RankedRoomRef,
+  signal: AbortSignal,
+): Promise<RankedChallengeRound> {
   const res = await apiFetch<{
+    challenge: RawBootstrapChallenge;
+    result: BackendRoundResult;
+  } | {
+    challenge: RawBootstrapChallenge;
+    attemptId: string;
     sessionToken: string;
     startedAt: number;
+    expiresAt: number;
+    serverNow: number;
     durationSeconds: number;
-    challenge: RawBootstrapChallenge;
     questions: Array<{
-      id: string;
-      subject: string;
-      board: string;
-      year?: string;
-      text: string;
-      options: string[];
-      diagramUrl?: string;
+      id: string; subject: string; board: string; year?: string;
+      text: string; options: string[]; diagramUrl?: string;
     }>;
-  }>(
-    `/student/${encodeURIComponent(slug)}/portal/challenges/invite/${encodeURIComponent(code.trim().toUpperCase())}/join`,
-    { method: "POST", showErrorToast: false },
-  );
+  }>(challengePath(slug, room) + ("code" in room ? "/join" : "/start"), {
+    method: "POST",
+    showErrorToast: false,
+    signal,
+  });
   invalidatePortalBootstrapCache(slug);
+  const challenge = mapRawChallengeToCbt(res.challenge);
+  if ("result" in res) return { challenge, result: mapRankedResult(challenge.id, res.result) };
+  if (!res.attemptId || !res.sessionToken || !res.questions?.length) {
+    throw new Error("The room did not return any questions. Try opening it again.");
+  }
 
-  const sanitized: SanitizedQuestion[] = (res.questions ?? []).map((q) => ({
+  const questions: SanitizedQuestion[] = res.questions.map((q) => ({
     id: q.id,
-    exam: q.board || "WAEC",
-    subject: q.subject || "General",
-    topic: q.year ? `${q.board || "HQB"} ${q.year}` : `${q.board || "HQB"} Challenge`,
+    exam: q.board,
+    subject: q.subject,
+    topic: q.year ? `${q.board} ${q.year}` : `${q.board} Challenge`,
     year: q.year ? Number(q.year) || undefined : undefined,
     prompt: q.text,
     options: q.options,
     ...(q.diagramUrl ? { diagramUrl: q.diagramUrl } : {}),
   }));
-
-  return {
-    sessionToken: res.sessionToken,
-    startedAt: res.startedAt,
-    durationSeconds: res.durationSeconds,
-    challenge: mapRawChallengeToCbt(res.challenge),
-    questions: sanitized,
-  };
+  return { ...res, challenge, questions };
 }
 
-export async function submitPeerChallengeByCode(
+export async function submitRankedChallenge(
   slug: string,
-  code: string,
+  room: RankedRoomRef,
   payload: {
     sessionToken: string;
     answers: Array<{ questionId: string; selectedIndex: number }>;
   },
-): Promise<PeerChallengeSubmitResponse> {
+): Promise<RankedChallengeResult> {
   const res = await apiFetch<{
-    result: {
-      pts: number;
-      correct: number;
-      total: number;
-      accuracy: number;
-      avgSpeed: string;
-      elapsedSeconds: number;
-    };
+    result: BackendRoundResult;
     xpEarned: number;
-    profile: { xp: number; streakDays: number; level: number; nextLevelXp: number };
+    profile: RankedChallengeResult["profile"];
     challenge: RawBootstrapChallenge;
-  }>(
-    `/student/${encodeURIComponent(slug)}/portal/challenges/invite/${encodeURIComponent(code.trim().toUpperCase())}/submit`,
-    {
-      method: "POST",
-      body: JSON.stringify(payload),
-      showErrorToast: false,
-    },
-  );
+  }>(challengePath(slug, room) + ("code" in room ? "/submit" : "/attempt"), {
+    method: "POST",
+    body: JSON.stringify(payload),
+    showErrorToast: false,
+    signal: AbortSignal.timeout(12_000),
+  });
   invalidatePortalBootstrapCache(slug);
-
-  const mappedChallenge = mapRawChallengeToCbt(res.challenge);
-  const speedBonus = Math.max(0, res.result.pts - res.result.correct * 50);
-
-  return {
-    result: {
-      challengeId: mappedChallenge.id,
-      correctCount: res.result.correct,
-      totalQuestions: res.result.total,
-      accuracy: res.result.accuracy,
-      speedBonus,
-      totalPts: res.result.pts,
-      avgSpeed: res.result.avgSpeed,
-      elapsedSeconds: res.result.elapsedSeconds,
-      timedOut: res.result.elapsedSeconds >= (mappedChallenge.durationSeconds ?? 45),
-      submittedAt: new Date().toISOString(),
-    },
-    xpEarned: res.xpEarned,
-    profile: res.profile,
-    challenge: mappedChallenge,
-  };
+  const challenge = mapRawChallengeToCbt(res.challenge);
+  return { ...res, challenge, result: mapRankedResult(challenge.id, res.result) };
 }
 
 export async function persistNotificationPatch(

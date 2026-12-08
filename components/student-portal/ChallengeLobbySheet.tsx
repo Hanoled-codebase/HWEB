@@ -1,386 +1,241 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import {
-  AlertCircle,
-  Check,
-  Copy,
-  Crown,
-  Loader2,
-  RefreshCw,
-  Share2,
-  Swords,
-  Timer,
-  Users,
-  X,
-  Zap,
-} from "lucide-react";
-import { fetchPeerChallengeByCode } from "@/lib/student-portal-data";
+import { useEffect, useRef, useState } from "react";
+import * as Dialog from "@radix-ui/react-dialog";
+import { Copy, Loader2, RefreshCw, Share2, X } from "lucide-react";
+import type { ApiFetchError } from "@/lib/api";
+import { fetchChallengeBoard } from "@/lib/student-portal-data";
 import type { CbtChallenge } from "@/types/student-portal";
 import { useStudentPortal } from "./StudentPortalProvider";
-import { useEscapeKey } from "./useEscapeKey";
+
+const REFRESH_MS = 10_000;
+const MAX_AUTOMATIC_CHECKS = 30;
+const MAX_REFRESH_FAILURES = 3;
+
+function isFinal(room: CbtChallenge): boolean {
+  return room.status === "closed" || room.status === "completed" ||
+    ((room.maxParticipants ?? 0) > 0 && room.participants === room.maxParticipants &&
+      room.board.length === room.participants && room.board.every((entry) => entry.played));
+}
 
 export function ChallengeLobbySheet() {
   const {
-    slug,
-    cbtChallenges,
-    activePeerInviteCode,
-    setActivePeerInviteCode,
-    setActivePeerPlayCode,
-    upsertChallengeInState,
+    slug, cbtChallenges, activePeerInviteCode, setActivePeerInviteCode,
+    setActivePeerPlayCode, upsertChallengeInState,
   } = useStudentPortal();
-
-  const normalizedCode = activePeerInviteCode
-    ? activePeerInviteCode.trim().toUpperCase()
-    : "";
-
-  const cached = normalizedCode
-    ? cbtChallenges.find(
-        (c) => c.inviteCode?.toUpperCase() === normalizedCode,
-      ) ?? null
-    : null;
-
-  const [fetchedByCode, setFetchedByCode] = useState<
-    Record<string, { challenge?: CbtChallenge; error?: string }>
-  >({});
-  const [manualRefreshing, setManualRefreshing] = useState(false);
-  const [copied, setCopied] = useState(false);
-
-  const close = () => {
-    setActivePeerInviteCode(null);
-  };
-
-  useEscapeKey(Boolean(activePeerInviteCode), close);
+  const code = activePeerInviteCode?.trim().toUpperCase() ?? "";
+  const room = cbtChallenges.find((item) => item.inviteCode === code && item.boardLoaded !== false);
+  const [refreshing, setRefreshing] = useState(false);
+  const [roomError, setRoomError] = useState("");
+  const [copyStatus, setCopyStatus] = useState("");
+  const linkField = useRef<HTMLInputElement>(null);
+  const manualRefresh = useRef<(() => void) | null>(null);
 
   useEffect(() => {
-    if (!normalizedCode || !slug) return;
-    let cancelled = false;
-    fetchPeerChallengeByCode(slug, normalizedCode)
-      .then((fresh) => {
-        if (!cancelled) {
-          setFetchedByCode((prev) => ({
-            ...prev,
-            [normalizedCode]: { challenge: fresh },
-          }));
-          upsertChallengeInState(fresh);
-        }
-      })
-      .catch((err) => {
-        if (!cancelled) {
-          setFetchedByCode((prev) => ({
-            ...prev,
-            [normalizedCode]: {
-              error:
-                err instanceof Error
-                  ? err.message
-                  : "Could not load this challenge room.",
-            },
-          }));
-        }
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [normalizedCode, slug, upsertChallengeInState]);
+    if (!code) return;
+    let disposed = false;
+    let terminal = false;
+    let checks = 0;
+    let failures = 0;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let request: AbortController | undefined;
 
-  if (!activePeerInviteCode) return null;
+    const canCheck = () => !disposed && !document.hidden && navigator.onLine;
 
-  const code = normalizedCode;
-  const entryState = fetchedByCode[code];
-  const challenge = cached ?? entryState?.challenge ?? null;
-  const error = entryState?.error ?? null;
-  const loading = manualRefreshing || (!challenge && !error);
-  const origin = typeof window !== "undefined" ? window.location.origin : "https://hanoled.com";
-  const shareUrl = `${origin}/challenge/${encodeURIComponent(code)}`;
+    async function refresh(manual: boolean) {
+      if (request || !canCheck() || (!manual && (terminal || checks >= MAX_AUTOMATIC_CHECKS))) return;
+      clearTimeout(timer);
+      const controller = new AbortController();
+      request = controller;
+      setRefreshing(true);
+      if (!manual) checks += 1;
 
-  const handleCopy = async () => {
-    try {
-      await navigator.clipboard.writeText(shareUrl);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
-    } catch {
-      // ignore clipboard errors
-    }
-  };
-
-  const handleNativeShare = async () => {
-    const shareTitle = challenge?.title || "Hanoled CBT Challenge";
-    const shareText = `Join my ${challenge?.examBoard ?? "WAEC"} CBT challenge on Hanoled! Code: ${code}`;
-    if (typeof navigator !== "undefined" && typeof navigator.share === "function") {
       try {
-        await navigator.share({ title: shareTitle, text: shareText, url: shareUrl });
-        return;
-      } catch {
-        // fallback to clipboard
+        const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(7_000)]);
+        const next = await fetchChallengeBoard(slug, { code }, signal);
+        if (disposed || controller.signal.aborted) return;
+        failures = 0;
+        terminal = isFinal(next);
+        setRoomError("");
+        upsertChallengeInState(next);
+      } catch (error) {
+        if (disposed || controller.signal.aborted) return;
+        const status = (error as ApiFetchError).status;
+        failures += 1;
+        terminal = status === 401 || status === 403 || status === 404 || status === 410 ||
+          failures >= MAX_REFRESH_FAILURES;
+        if (manual || terminal) {
+          setRoomError(error instanceof Error ? error.message : "Standings could not refresh. Try again.");
+        } else {
+          setRoomError("Standings refresh delayed. Trying again…");
+        }
+      } finally {
+        if (request === controller) request = undefined;
+        if (!disposed) setRefreshing(false);
+        if (canCheck() && !terminal && checks < MAX_AUTOMATIC_CHECKS) {
+          timer = setTimeout(() => void refresh(false), Math.min(30_000, REFRESH_MS * 2 ** failures));
+        }
       }
     }
-    await handleCopy();
-  };
 
-  const handleRefresh = async () => {
-    setManualRefreshing(true);
-    try {
-      const fresh = await fetchPeerChallengeByCode(slug, code);
-      setFetchedByCode((prev) => ({ ...prev, [code]: { challenge: fresh } }));
-      upsertChallengeInState(fresh);
-    } catch (err) {
-      setFetchedByCode((prev) => ({
-        ...prev,
-        [code]: {
-          error: err instanceof Error ? err.message : "Could not refresh room.",
-        },
-      }));
-    } finally {
-      setManualRefreshing(false);
+    function onConnectionChange() {
+      clearTimeout(timer);
+      if (canCheck()) void refresh(false);
+      else request?.abort();
     }
-  };
 
-  const maxCap = challenge?.maxParticipants ?? 0;
-  const isFullForMe =
-    Boolean(challenge) &&
-    maxCap > 0 &&
-    (challenge?.participants ?? 0) >= maxCap &&
-    !challenge?.entered;
+    manualRefresh.current = () => {
+      if (!navigator.onLine) {
+        setRoomError("You’re offline. Reconnect to refresh standings.");
+        return;
+      }
+      void refresh(true);
+    };
+    document.addEventListener("visibilitychange", onConnectionChange);
+    window.addEventListener("online", onConnectionChange);
+    window.addEventListener("offline", onConnectionChange);
+    const initial = setTimeout(onConnectionChange, 0);
+    return () => {
+      disposed = true;
+      request?.abort();
+      clearTimeout(initial);
+      clearTimeout(timer);
+      document.removeEventListener("visibilitychange", onConnectionChange);
+      window.removeEventListener("online", onConnectionChange);
+      window.removeEventListener("offline", onConnectionChange);
+      manualRefresh.current = null;
+    };
+  }, [code, slug, upsertChallengeInState]);
 
-  const sortedBoard = challenge
-    ? [...challenge.board].sort((a, b) => b.pts - a.pts)
-    : [];
+  if (!code) return null;
+
+  const shareUrl = `${typeof window === "undefined" ? "https://hanoled.com" : window.location.origin}/challenge/${encodeURIComponent(code)}`;
+  const roomIsFull = room?.status === "full" && !room.entered;
+  const roomIsClosed = room?.status === "closed" || room?.status === "completed";
+  const played = (room?.myAttemptsCount ?? 0) > 0;
+  const iconButton = "flex size-11 shrink-0 items-center justify-center rounded-full bg-black/5 text-[#171714] outline-offset-2 focus-visible:outline-2 disabled:opacity-50";
+
+  async function copyInvite() {
+    try {
+      await navigator.clipboard.writeText(shareUrl);
+      setCopyStatus("Link copied.");
+    } catch {
+      linkField.current?.focus();
+      linkField.current?.select();
+      setCopyStatus("Link selected. Copy it from the field.");
+    }
+  }
+
+  async function shareInvite() {
+    if (typeof navigator.share === "function") {
+      try {
+        await navigator.share({ title: room?.title ?? "Hanoled challenge", url: shareUrl });
+        return;
+      } catch (error) {
+        if (error instanceof Error && error.name === "AbortError") return;
+      }
+    }
+    await copyInvite();
+  }
 
   return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="peer-lobby-title"
-      onClick={(e) => {
-        if (e.target === e.currentTarget) close();
-      }}
-      className="fixed inset-0 z-[72] flex items-end justify-center bg-[#171714]/60 p-2.5 backdrop-blur-[2px] sm:items-center sm:p-4"
-    >
-      <div className="portal-animate-sheet no-scrollbar max-h-[90dvh] w-full max-w-[490px] overflow-y-auto rounded-[28px] border-[1.5px] border-[#171714] bg-white p-4 shadow-2xl sm:p-5">
-        {loading && !challenge && (
-          <div className="space-y-3 py-8 text-center">
-            <Loader2 className="mx-auto h-7 w-7 animate-spin text-[#171714]" aria-hidden="true" />
-            <p id="peer-lobby-title" className="font-display text-base font-bold text-[#171714]">
-              Opening Challenge Room {code}…
-            </p>
-          </div>
-        )}
-
-        {error && !challenge && (
-          <div className="space-y-4 py-6 text-center">
-            <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl border-[1.5px] border-[#171714] bg-[#F9A8D4]">
-              <AlertCircle className="h-5 w-5 text-[#171714]" aria-hidden="true" />
-            </div>
-            <div>
-              <h3 id="peer-lobby-title" className="font-display text-lg font-bold text-[#171714]">
-                Couldn&apos;t open room
-              </h3>
-              <p className="mt-1 text-xs text-[#171714]/70">{error}</p>
-            </div>
-            <button
-              type="button"
-              onClick={close}
-              className="font-display min-h-11 w-full rounded-full bg-[#171714] py-3 text-xs font-bold text-white"
-            >
-              Close
-            </button>
-          </div>
-        )}
-
-        {challenge && (
+    <Dialog.Root open onOpenChange={(open) => { if (!open) setActivePeerInviteCode(null); }}>
+      <Dialog.Portal>
+        <Dialog.Overlay className="fixed inset-0 z-[96] bg-[#171714]/60" />
+        <Dialog.Content
+          aria-describedby={undefined}
+          className="student-portal fixed inset-x-2.5 bottom-2.5 z-[97] max-h-[calc(100dvh-1.25rem)] overflow-y-auto overscroll-contain rounded-[28px] border-[1.5px] border-[#171714] bg-[#FAFAF8] p-4 pb-[max(1rem,env(safe-area-inset-bottom))] shadow-2xl sm:bottom-auto sm:left-1/2 sm:top-1/2 sm:w-[min(calc(100vw-2rem),490px)] sm:-translate-x-1/2 sm:-translate-y-1/2 sm:p-5"
+        >
           <div className="space-y-4">
-            {/* Top Bar */}
-            <div className="flex items-start justify-between gap-2">
-              <div className="flex flex-wrap items-center gap-1.5">
-                <span className="rounded-full border border-[#171714] bg-[#F5C518] px-3 py-0.5 text-[11px] font-bold text-[#171714]">
-                  {challenge.examBoard ?? "WAEC"} • {code}
-                </span>
-                <span className="rounded-full bg-[#C4B5FD]/70 px-2.5 py-0.5 text-[10px] font-bold text-[#171714]">
-                  {challenge.visibility === "school" ? "School Only" : "Cross-School Link"}
-                </span>
+            <div className="flex items-start justify-between gap-3">
+              <div className="min-w-0">
+                <Dialog.Title className="font-display break-words text-xl font-bold leading-tight">
+                  {room?.title ?? "Challenge room"}
+                </Dialog.Title>
+                {room && (
+                  <p className="mt-1 text-sm font-medium text-[#171714]/75">
+                    {(room.subjects ?? [room.subject]).join(", ")} · {room.examBoard}
+                  </p>
+                )}
               </div>
-              <div className="flex items-center gap-1">
-                <button
-                  type="button"
-                  onClick={() => void handleRefresh()}
-                  aria-label="Refresh challenge scores"
-                  className="flex h-10 w-10 items-center justify-center rounded-full bg-black/5 text-[#171714]"
-                >
-                  <RefreshCw className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} aria-hidden="true" />
+              <div className="flex gap-1.5">
+                <button type="button" className={iconButton} aria-label="Refresh standings" aria-busy={refreshing}
+                  disabled={refreshing} onClick={() => manualRefresh.current?.()}>
+                  <RefreshCw className={`size-4 ${refreshing ? "motion-safe:animate-spin" : ""}`} aria-hidden="true" />
                 </button>
-                <button
-                  type="button"
-                  onClick={close}
-                  aria-label="Close challenge lobby"
-                  className="flex h-10 w-10 items-center justify-center rounded-full bg-black/5 text-[#171714]"
-                >
-                  <X className="h-4 w-4" aria-hidden="true" />
-                </button>
+                <Dialog.Close className={iconButton} aria-label="Close challenge room">
+                  <X className="size-4" aria-hidden="true" />
+                </Dialog.Close>
               </div>
             </div>
 
-            <div>
-              <h3
-                id="peer-lobby-title"
-                className="font-display text-xl font-bold leading-snug text-[#171714]"
-              >
-                {challenge.title}
-              </h3>
-              <p className="mt-0.5 text-xs font-medium text-[#171714]/70">
-                Hosted by {challenge.creatorName || "Student"} ({challenge.creatorSchoolName || "Hanoled"}) •{" "}
-                {(challenge.subjects ?? [challenge.subject]).join(", ")}
+            {!room && !roomError && (
+              <p role="status" className="flex items-center gap-2 py-5 text-sm font-semibold">
+                <Loader2 className="size-5 motion-safe:animate-spin" aria-hidden="true" /> Opening room…
               </p>
-            </div>
+            )}
+            {roomError && <p role="status" className="rounded-xl bg-[#F9A8D4]/40 p-3 text-sm font-semibold">{roomError}</p>}
 
-            {/* Room Stats Pills */}
-            <div className="grid grid-cols-3 gap-2">
-              <div className="rounded-2xl border border-black/10 bg-[#FAFAF8] p-2.5 text-center">
-                <Users className="mx-auto mb-1 h-4 w-4 text-[#171714]" aria-hidden="true" />
-                <p className="font-display text-sm font-bold tabular-nums text-[#171714]">
-                  {challenge.participants}/{maxCap > 0 ? maxCap : "∞"}
+            {room && (
+              <>
+                <p className="rounded-xl border border-[#171714]/15 bg-white px-3 py-2 text-sm font-semibold tabular-nums">
+                  {room.participants}{room.maxParticipants ? `/${room.maxParticipants}` : ""} players ·{" "}
+                  {room.questionsCount} questions · {room.durationSeconds} seconds
                 </p>
-                <p className="text-[10px] font-semibold text-[#171714]/65">Players</p>
-              </div>
-              <div className="rounded-2xl border border-black/10 bg-[#FAFAF8] p-2.5 text-center">
-                <Timer className="mx-auto mb-1 h-4 w-4 text-[#171714]" aria-hidden="true" />
-                <p className="font-display text-sm font-bold tabular-nums text-[#171714]">
-                  {challenge.durationSeconds ?? 45}s
-                </p>
-                <p className="text-[10px] font-semibold text-[#171714]/65">Time Limit</p>
-              </div>
-              <div className="rounded-2xl border border-black/10 bg-[#FAFAF8] p-2.5 text-center">
-                <Swords className="mx-auto mb-1 h-4 w-4 text-[#171714]" aria-hidden="true" />
-                <p className="font-display text-sm font-bold tabular-nums text-[#171714]">
-                  {challenge.questionsCount} Qs
-                </p>
-                <p className="text-[10px] font-semibold text-[#171714]/65">Locked Set</p>
-              </div>
-            </div>
 
-            {/* Shareable Universal Invite Link */}
-            <div className="space-y-2 rounded-2xl border-[1.5px] border-[#171714] bg-[#ECE9FC]/60 p-3">
-              <p className="font-display text-[11px] font-bold uppercase tracking-wider text-[#171714]/75">
-                Invite Friends Link
-              </p>
-              <div className="flex items-center gap-2">
-                <code className="min-w-0 flex-1 truncate rounded-xl border border-black/10 bg-white px-2.5 py-2 text-xs font-semibold text-[#171714]">
-                  {shareUrl}
-                </code>
-                <button
-                  type="button"
-                  onClick={() => void handleCopy()}
-                  className="font-display inline-flex min-h-10 shrink-0 items-center gap-1 rounded-full border-[1.5px] border-[#171714] bg-white px-3 text-xs font-bold text-[#171714] transition active:scale-95"
-                >
-                  {copied ? (
-                    <>
-                      <Check className="h-3.5 w-3.5 text-[#15803D]" aria-hidden="true" />
-                      <span>Copied</span>
-                    </>
-                  ) : (
-                    <>
-                      <Copy className="h-3.5 w-3.5" aria-hidden="true" />
-                      <span>Copy</span>
-                    </>
-                  )}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => void handleNativeShare()}
-                  aria-label="Share invite link"
-                  className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border-[1.5px] border-[#171714] bg-[#F5C518] text-[#171714] transition active:scale-95"
-                >
-                  <Share2 className="h-4 w-4" aria-hidden="true" />
-                </button>
-              </div>
-            </div>
-
-            {/* Head-to-Head Leaderboard */}
-            <div className="space-y-2">
-              <p className="font-display text-xs font-bold uppercase tracking-wider text-[#171714]/70">
-                Live Room Leaderboard
-              </p>
-              {sortedBoard.length > 0 ? (
-                <div className="space-y-1.5">
-                  {sortedBoard.map((entry, idx) => (
-                    <div
-                      key={entry.id}
-                      className={`flex items-center justify-between rounded-2xl border-[1.5px] p-2.5 ${
-                        entry.isMe
-                          ? "border-[#171714] bg-[#F5C518]/30"
-                          : "border-black/15 bg-white"
-                      }`}
-                    >
-                      <div className="flex min-w-0 items-center gap-2.5">
-                        <span className="font-display flex w-6 items-center justify-center text-xs font-bold text-[#171714]">
-                          {idx === 0 && entry.pts > 0 ? (
-                            <Crown className="h-4 w-4 fill-[#F5C518] text-[#171714]" aria-hidden="true" />
-                          ) : (
-                            `#${idx + 1}`
-                          )}
-                        </span>
-                        <span
-                          className={`font-display flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-[#171714] text-[10px] font-bold ${entry.avatarBgClass} ${
-                            entry.avatarBgClass === "bg-[#171714]" ? "text-[#F5C518]" : "text-[#171714]"
-                          }`}
-                        >
-                          {entry.initials}
-                        </span>
-                        <div className="min-w-0">
-                          <p className="font-display truncate text-xs font-bold text-[#171714]">
-                            {entry.name}
-                            {entry.isMe && (
-                              <span className="ml-1 rounded-full bg-[#171714] px-1.5 py-0.5 text-[9px] text-[#F5C518]">
-                                YOU
-                              </span>
-                            )}
-                          </p>
-                          <p className="truncate text-[10px] text-[#171714]/65">
-                            {entry.school} • {entry.classBadge}
-                          </p>
-                        </div>
-                      </div>
-
-                      <div className="shrink-0 pl-2 text-right tabular-nums">
-                        <p className="font-display text-sm font-bold text-[#171714]">
-                          {entry.pts > 0 ? `${entry.pts} pts` : "Waiting"}
-                        </p>
-                        {entry.pts > 0 && (
-                          <p className="text-[10px] font-semibold text-[#171714]/65">
-                            {entry.acc}% • {entry.speed}
-                          </p>
-                        )}
-                      </div>
-                    </div>
-                  ))}
+                <div>
+                  <label htmlFor="peer-invite-link" className="mb-1 block text-sm font-bold">Invite link</label>
+                  <div className="flex items-center gap-1.5">
+                    <input id="peer-invite-link" ref={linkField} readOnly value={shareUrl}
+                      onFocus={(event) => event.currentTarget.select()}
+                      className="min-h-11 min-w-0 flex-1 rounded-xl border border-[#171714]/25 bg-white px-3 text-xs font-semibold outline-offset-2 focus-visible:outline-2" />
+                    <button type="button" className={iconButton} aria-label="Copy invite link" onClick={() => void copyInvite()}>
+                      <Copy className="size-4" aria-hidden="true" />
+                    </button>
+                    <button type="button" className={iconButton} aria-label="Share invite link" onClick={() => void shareInvite()}>
+                      <Share2 className="size-4" aria-hidden="true" />
+                    </button>
+                  </div>
+                  {copyStatus && <p role="status" className="mt-1 text-xs font-semibold">{copyStatus}</p>}
                 </div>
-              ) : (
-                <p className="rounded-2xl border border-dashed border-black/20 p-4 text-center text-xs text-[#171714]/70">
-                  Be the first to lock in a score on this challenge!
-                </p>
-              )}
-            </div>
 
-            {/* Play Action */}
-            {isFullForMe ? (
-              <div className="rounded-2xl border border-[#E11D48]/30 bg-[#F9A8D4]/30 p-3 text-center text-xs font-bold text-[#171714]">
-                This room is full ({challenge.participants}/{maxCap} players). Ask your friend to create a bigger room!
-              </div>
-            ) : (
-              <button
-                type="button"
-                onClick={() => {
-                  setActivePeerInviteCode(null);
-                  setActivePeerPlayCode(code);
-                }}
-                className="font-display flex min-h-12 w-full items-center justify-center gap-2 rounded-full bg-[#171714] py-3.5 text-sm font-bold text-white transition active:scale-95"
-              >
-                <Zap className="h-4 w-4 fill-[#F5C518] text-[#F5C518]" aria-hidden="true" />
-                <span>{challenge.entered ? "Play My Turn / Beat Score" : "Join & Play Challenge"}</span>
-              </button>
+                <section aria-labelledby="room-standings-title" className="space-y-2">
+                  <h3 id="room-standings-title" className="font-display text-base font-bold">Room standings</h3>
+                  {room.board.length === 0 ? <p className="text-sm text-[#171714]/75">Waiting for players to join.</p> : (
+                    <ol className="max-h-72 space-y-1.5 overflow-y-auto overscroll-contain">
+                      {room.board.map((entry) => (
+                        <li key={entry.id} className={`flex min-w-0 items-center gap-3 rounded-xl border border-[#171714]/20 px-3 py-2 ${entry.isMe ? "bg-[#F5C518]/20" : "bg-white"}`}>
+                          <span className="w-5 shrink-0 text-sm font-bold tabular-nums">{entry.rank ?? "–"}</span>
+                          <div className="min-w-0 flex-1">
+                            <p className="break-words text-sm font-bold">{entry.name}{entry.isMe && " (you)"}</p>
+                            <p className="break-words text-xs text-[#171714]/75">{entry.school}</p>
+                          </div>
+                          <span className="shrink-0 text-sm font-bold tabular-nums">{entry.played ? `${entry.pts} pts` : "Joined"}</span>
+                        </li>
+                      ))}
+                    </ol>
+                  )}
+                </section>
+
+                {played ? (
+                  <p className="rounded-xl bg-[#86EFAC]/45 p-3 text-sm font-semibold">Your ranked turn is saved.</p>
+                ) : roomIsClosed || roomIsFull ? (
+                  <p className="rounded-xl bg-[#ECE9FC] p-3 text-sm font-semibold">
+                    {roomIsClosed ? "This room has closed." : "This room is full."}
+                  </p>
+                ) : (
+                  <button type="button" onClick={() => {
+                    setActivePeerInviteCode(null);
+                    setActivePeerPlayCode(code);
+                  }} className="min-h-11 w-full rounded-full bg-[#171714] px-4 py-2.5 text-sm font-bold text-white outline-offset-4 focus-visible:outline-2 focus-visible:outline-[#171714]">
+                    {room.entered ? "Open ranked turn" : "Join and play"}
+                  </button>
+                )}
+              </>
             )}
           </div>
-        )}
-      </div>
-    </div>
+        </Dialog.Content>
+      </Dialog.Portal>
+    </Dialog.Root>
   );
 }
