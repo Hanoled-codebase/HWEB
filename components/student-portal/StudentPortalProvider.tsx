@@ -15,6 +15,7 @@ import { useOrganization } from "@/hooks/useOrganization";
 import { useAuth } from "@/hooks/useAuth";
 import {
   createEmptyOfficialAcademics,
+  createEmptyTrackRecordPeriods,
   fetchLiveStudentPortalBootstrap,
   persistChallengeAttempt,
   persistChallengeEnter,
@@ -27,10 +28,12 @@ import {
   triggerLiveTestPush,
 } from "@/lib/student-portal-data";
 import {
+  CANONICAL_HQB_SUBJECTS,
   DEFAULT_NOTIFICATION_PREFS,
   EMPTY_EXAM_STRENGTH,
   EMPTY_SUBJECT_STRENGTH,
-  STANDARD_SYLLABUS_TOPICS,
+  getDefaultTopicsForSubject,
+  getSubjectVisualMeta,
 } from "@/lib/student-portal-constants";
 import type {
   CbtAttemptResult,
@@ -52,6 +55,8 @@ import type {
   StudentProfile,
   SubjectStrengthStat,
   SyllabusTopic,
+  TrackRecordPeriodKey,
+  TrackRecordPeriodSummary,
   WeeklyStudyPoint,
 } from "@/types/student-portal";
 
@@ -86,10 +91,11 @@ interface StudentPortalContextValue {
 
   // Practice & Track Record (100% live DB)
   examStrength: Record<ExamBoard, ExamStrengthStat>;
-  subjectStrength: Record<PracticeSubject, SubjectStrengthStat>;
+  subjectStrength: Record<string, SubjectStrengthStat>;
   weeklyStudyData: WeeklyStudyPoint[];
+  trackRecordPeriods: Record<TrackRecordPeriodKey, TrackRecordPeriodSummary>;
   totalStudyMinutes: number;
-  syllabusTopics: Record<PracticeSubject, SyllabusTopic[]>;
+  syllabusTopics: Record<string, SyllabusTopic[]>;
   recordPracticeAnswer: (params: {
     board: ExamBoard;
     subject: PracticeSubject;
@@ -280,25 +286,28 @@ export function StudentPortalProvider({
     }),
   );
   const [subjectStrength, setSubjectStrength] = useState<
-    Record<PracticeSubject, SubjectStrengthStat>
+    Record<string, SubjectStrengthStat>
   >(() => ({
     Mathematics: { ...EMPTY_SUBJECT_STRENGTH.Mathematics },
+    English: { ...EMPTY_SUBJECT_STRENGTH.English },
     Physics: { ...EMPTY_SUBJECT_STRENGTH.Physics },
     Chemistry: { ...EMPTY_SUBJECT_STRENGTH.Chemistry },
     Biology: { ...EMPTY_SUBJECT_STRENGTH.Biology },
-    English: { ...EMPTY_SUBJECT_STRENGTH.English },
   }));
   const [weeklyStudyData, setWeeklyStudyData] =
     useState<WeeklyStudyPoint[]>(DEFAULT_WEEKLY_STUDY);
+  const [trackRecordPeriods, setTrackRecordPeriods] = useState<
+    Record<TrackRecordPeriodKey, TrackRecordPeriodSummary>
+  >(() => createEmptyTrackRecordPeriods());
   const [syllabusTopics, setSyllabusTopics] = useState<
-    Record<PracticeSubject, SyllabusTopic[]>
-  >(() => ({
-    Mathematics: STANDARD_SYLLABUS_TOPICS.Mathematics.map((t) => ({ ...t })),
-    Physics: STANDARD_SYLLABUS_TOPICS.Physics.map((t) => ({ ...t })),
-    Chemistry: STANDARD_SYLLABUS_TOPICS.Chemistry.map((t) => ({ ...t })),
-    Biology: STANDARD_SYLLABUS_TOPICS.Biology.map((t) => ({ ...t })),
-    English: STANDARD_SYLLABUS_TOPICS.English.map((t) => ({ ...t })),
-  }));
+    Record<string, SyllabusTopic[]>
+  >(() => {
+    const initial: Record<string, SyllabusTopic[]> = {};
+    for (const s of CANONICAL_HQB_SUBJECTS) {
+      initial[s.label] = getDefaultTopicsForSubject(s.label);
+    }
+    return initial;
+  });
 
   // CBT Arena & Multiplayer Rooms state (100% live)
   const [rawCbtChallenges, setCbtChallenges] = useState<CbtChallenge[]>([]);
@@ -354,6 +363,7 @@ export function StudentPortalProvider({
       setExamStrength(bundle.examStrength);
       setSubjectStrength(bundle.subjectStrength);
       setWeeklyStudyData(bundle.weeklyStudyData);
+      setTrackRecordPeriods(bundle.trackRecordPeriods);
       setSyllabusTopics(bundle.syllabusTopics);
       setCbtChallenges(bundle.cbtChallenges);
       setSelectedBoardChallengeId((prev) =>
@@ -575,8 +585,13 @@ export function StudentPortalProvider({
       xpDelta: number;
     }) => {
       setSubjectStrength((prev) => {
-        const cur = prev[subject];
-        if (!cur) return prev;
+        const cur = prev[subject] ?? {
+          attempted: 0,
+          correct: 0,
+          topics: getDefaultTopicsForSubject(subject).length,
+          mcqs: 0,
+          ...getSubjectVisualMeta(subject),
+        };
         return {
           ...prev,
           [subject]: {
@@ -957,6 +972,7 @@ export function StudentPortalProvider({
       examStrength,
       subjectStrength,
       weeklyStudyData,
+      trackRecordPeriods,
       totalStudyMinutes,
       syllabusTopics,
       recordPracticeAnswer,
@@ -1065,6 +1081,7 @@ export function StudentPortalProvider({
       toggleNotificationPref,
       toggleNotificationRead,
       totalStudyMinutes,
+      trackRecordPeriods,
       triggerConfetti,
       unreadCount,
       upsertChallengeInState,

@@ -3,6 +3,8 @@ import {
   buildSignedCbtSession,
   buildSignedPracticeSession,
   fetchHqbQuestionSet,
+  fetchHqbSubjects,
+  isDiagramQuestion,
   markCbtSessionConsumed,
   stripAnswerKeys,
   verifySessionToken,
@@ -86,5 +88,45 @@ describe("hqb-server zero-trust guarantees", () => {
       count: 5,
     });
     expect(hum.records.length).toBe(5);
+  });
+
+  it("filters out diagram-dependent HQB questions and resolves live HQB subjects", async () => {
+    expect(isDiagramQuestion({ has_diagram: true, question_text: "Find x" })).toBe(true);
+    expect(
+      isDiagramQuestion({
+        has_diagram: false,
+        diagram_url: "https://example.com/fig.png",
+        question_text: "Find x",
+      }),
+    ).toBe(true);
+    expect(
+      isDiagramQuestion({
+        has_diagram: false,
+        diagram_url: null,
+        question_text: "In the diagram above, PQ is parallel to RS.",
+      }),
+    ).toBe(true);
+    expect(
+      isDiagramQuestion({
+        has_diagram: false,
+        diagram_url: null,
+        question_text: "Solve for x if 3x + 6 = 21.",
+      }),
+    ).toBe(false);
+
+    const { subjects } = await fetchHqbSubjects("WAEC");
+    expect(subjects.length).toBeGreaterThanOrEqual(10);
+    expect(subjects.some((s) => s.label === "Mathematics")).toBe(true);
+    expect(subjects.some((s) => s.label === "Economics")).toBe(true);
+
+    const econ = await fetchHqbQuestionSet({
+      subject: "Economics",
+      board: "WAEC",
+      count: 4,
+    });
+    expect(econ.records.length).toBe(4);
+    for (const q of econ.records) {
+      expect(isDiagramQuestion({ question_text: q.prompt })).toBe(false);
+    }
   });
 });

@@ -4,10 +4,12 @@ import { examStartHref, pendingSchoolExams } from "@/lib/student-pending-exams";
 import type { AssignedExam } from "@/components/cbt/ExamCard";
 import {
   BOARD_BAR_CLASSES,
+  CANONICAL_HQB_SUBJECTS,
   DEFAULT_NOTIFICATION_PREFS,
   EMPTY_EXAM_STRENGTH,
   EMPTY_SUBJECT_STRENGTH,
-  STANDARD_SYLLABUS_TOPICS,
+  getDefaultTopicsForSubject,
+  getSubjectVisualMeta,
   SUBJECT_VISUAL_META,
 } from "@/lib/student-portal-constants";
 import type {
@@ -20,6 +22,7 @@ import type {
   ExamBoard,
   ExamStrengthStat,
   HomeWeekDay,
+  HqbSubjectOption,
   IncomingExam,
   LeaderboardTier,
   NotificationAction,
@@ -44,6 +47,8 @@ import type {
   TermLabel,
   TermReportCard,
   TimetableSlot,
+  TrackRecordPeriodKey,
+  TrackRecordPeriodSummary,
   WeekdayShort,
   WeeklyStudyPoint,
 } from "@/types/student-portal";
@@ -71,6 +76,13 @@ export interface LiveResultsSubject {
   totalScore: number;
   maxScore?: number | null;
   percentage?: number | null;
+  categoryBreakdown?: Array<{
+    categoryId?: string;
+    categoryName: string;
+    normalizedScore: number;
+    targetWeight: number;
+    percentageYield?: number;
+  }>;
   assessments?: Array<{
     name: string;
     total: number;
@@ -255,6 +267,17 @@ interface RawPortalBootstrapResponse {
       studyMinutes: number;
       accuracy: number;
     }>;
+    periods?: Record<
+      string,
+      {
+        totalMinutes: number;
+        totalAttempted: number;
+        totalCorrect: number;
+        bars: Array<{ day: string; mins: number; questions: number; accuracy: number; isToday: boolean }>;
+        examStrength?: Record<string, { board: string; attempted: number; correct: number; accuracy: number }>;
+        subjectStrength?: Array<{ subject: string; attempted: number; correct: number; studyMinutes: number; accuracy: number }>;
+      }
+    >;
   };
   cbtChallenges?: RawBootstrapChallenge[];
   schoolRanks?: Array<{
@@ -285,9 +308,10 @@ export interface LivePortalHydrationBundle {
   notifPrefs: NotificationPreferences;
   academics: OfficialAcademicsData;
   examStrength: Record<ExamBoard, ExamStrengthStat>;
-  subjectStrength: Record<PracticeSubject, SubjectStrengthStat>;
+  subjectStrength: Record<string, SubjectStrengthStat>;
   weeklyStudyData: WeeklyStudyPoint[];
-  syllabusTopics: Record<PracticeSubject, SyllabusTopic[]>;
+  trackRecordPeriods: Record<TrackRecordPeriodKey, TrackRecordPeriodSummary>;
+  syllabusTopics: Record<string, SyllabusTopic[]>;
   cbtChallenges: CbtChallenge[];
   schoolRanks: SchoolRankEntry[];
   notifications: PortalNotification[];
@@ -787,6 +811,146 @@ function buildBadgesFromBootstrap(
   });
 }
 
+function mapRawPeriodSummary(
+  raw:
+    | {
+        totalMinutes: number;
+        totalAttempted: number;
+        totalCorrect: number;
+        bars: Array<{ day: string; mins: number; questions: number; accuracy: number; isToday: boolean }>;
+        examStrength?: Record<string, { board: string; attempted: number; correct: number; accuracy: number }>;
+        subjectStrength?: Array<{ subject: string; attempted: number; correct: number; studyMinutes: number; accuracy: number }>;
+      }
+    | undefined,
+  fallbackBars: WeeklyStudyPoint[],
+  fallbackExam: Record<ExamBoard, ExamStrengthStat>,
+  fallbackSubjects: Record<string, SubjectStrengthStat>,
+  fallbackTotalMinutes: number,
+): TrackRecordPeriodSummary {
+  if (!raw) {
+    const subjList = Object.entries(fallbackSubjects)
+      .filter(([, s]) => s.attempted > 0)
+      .map(([subject, s]) => ({
+        subject,
+        attempted: s.attempted,
+        correct: s.correct,
+        studyMinutes: 0,
+        accuracy: s.attempted > 0 ? Math.round((s.correct / s.attempted) * 100) : 0,
+        colorHex: s.colorHex,
+      }));
+    return {
+      totalMinutes: fallbackTotalMinutes,
+      totalAttempted: Object.values(fallbackExam).reduce((sum, b) => sum + b.attempted, 0),
+      totalCorrect: Object.values(fallbackExam).reduce((sum, b) => sum + b.correct, 0),
+      bars: fallbackBars,
+      examStrength: fallbackExam,
+      subjectStrength: subjList,
+    };
+  }
+
+  const maxMins = Math.max(30, ...raw.bars.map((d) => d.mins));
+  const bars: WeeklyStudyPoint[] = raw.bars.map((d) => ({
+    day: d.day,
+    hrs: Number((d.mins / 60).toFixed(1)),
+    pct: d.mins > 0 ? Math.max(14, Math.min(100, Math.round((d.mins / maxMins) * 100))) : 8,
+  }));
+
+  const examStrength: Record<ExamBoard, ExamStrengthStat> = {
+    WAEC: {
+      readiness: raw.examStrength?.WAEC?.accuracy ?? 0,
+      attempted: raw.examStrength?.WAEC?.attempted ?? 0,
+      correct: raw.examStrength?.WAEC?.correct ?? 0,
+      barClass: BOARD_BAR_CLASSES.WAEC,
+    },
+    NECO: {
+      readiness: raw.examStrength?.NECO?.accuracy ?? 0,
+      attempted: raw.examStrength?.NECO?.attempted ?? 0,
+      correct: raw.examStrength?.NECO?.correct ?? 0,
+      barClass: BOARD_BAR_CLASSES.NECO,
+    },
+    JAMB: {
+      readiness: raw.examStrength?.JAMB?.accuracy ?? 0,
+      attempted: raw.examStrength?.JAMB?.attempted ?? 0,
+      correct: raw.examStrength?.JAMB?.correct ?? 0,
+      barClass: BOARD_BAR_CLASSES.JAMB,
+    },
+  };
+
+  const subjectStrength = (raw.subjectStrength ?? []).map((s) => ({
+    subject: s.subject,
+    attempted: s.attempted,
+    correct: s.correct,
+    studyMinutes: s.studyMinutes,
+    accuracy: s.accuracy,
+    colorHex: getSubjectVisualMeta(s.subject).colorHex,
+  }));
+
+  return {
+    totalMinutes: raw.totalMinutes ?? 0,
+    totalAttempted: raw.totalAttempted ?? 0,
+    totalCorrect: raw.totalCorrect ?? 0,
+    bars,
+    examStrength,
+    subjectStrength,
+  };
+}
+
+export function createEmptyTrackRecordPeriods(): Record<
+  TrackRecordPeriodKey,
+  TrackRecordPeriodSummary
+> {
+  const emptyWeek = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].map((day) => ({
+    day,
+    hrs: 0,
+    pct: 8,
+  }));
+  const emptyMonth = ["Wk 1", "Wk 2", "Wk 3", "Wk 4"].map((day) => ({ day, hrs: 0, pct: 8 }));
+  const emptyAll = ["Jul", "Aug", "Sep", "Oct", "Nov", "Dec"].map((day) => ({ day, hrs: 0, pct: 8 }));
+  const baseExam: Record<ExamBoard, ExamStrengthStat> = {
+    WAEC: { ...EMPTY_EXAM_STRENGTH.WAEC },
+    NECO: { ...EMPTY_EXAM_STRENGTH.NECO },
+    JAMB: { ...EMPTY_EXAM_STRENGTH.JAMB },
+  };
+  return {
+    weekly: { totalMinutes: 0, totalAttempted: 0, totalCorrect: 0, bars: emptyWeek, examStrength: baseExam, subjectStrength: [] },
+    monthly: { totalMinutes: 0, totalAttempted: 0, totalCorrect: 0, bars: emptyMonth, examStrength: baseExam, subjectStrength: [] },
+    allTime: { totalMinutes: 0, totalAttempted: 0, totalCorrect: 0, bars: emptyAll, examStrength: baseExam, subjectStrength: [] },
+  };
+}
+
+// Client-side TTL cache for live HQB subjects per exam board (30 min)
+const hqbSubjectsClientCache = new Map<string, { items: HqbSubjectOption[]; fetchedAt: number }>();
+
+export async function fetchLiveHqbSubjects(
+  board?: string,
+): Promise<HqbSubjectOption[]> {
+  const key = (board || "ALL").toUpperCase();
+  const now = Date.now();
+  const cached = hqbSubjectsClientCache.get(key);
+  if (cached && now - cached.fetchedAt < 30 * 60 * 1000) {
+    return cached.items;
+  }
+
+  try {
+    const query = board ? `?board=${encodeURIComponent(board)}` : "";
+    const res = await fetch(`/api/student-portal/hqb/subjects${query}`, {
+      method: "GET",
+      headers: { Accept: "application/json" },
+      signal: AbortSignal.timeout(6000),
+    });
+    if (res.ok) {
+      const data = (await res.json()) as { subjects?: HqbSubjectOption[] };
+      if (Array.isArray(data.subjects) && data.subjects.length > 0) {
+        hqbSubjectsClientCache.set(key, { items: data.subjects, fetchedAt: now });
+        return data.subjects;
+      }
+    }
+  } catch {
+    // fallback to canonical 19-subject HQB catalog
+  }
+  return [...CANONICAL_HQB_SUBJECTS];
+}
+
 /**
  * Single batched live data loader for the entire Student Portal.
  * Hydrates from GET /student/:slug/portal/bootstrap + HCBT assigned exams,
@@ -868,15 +1032,24 @@ export async function fetchLiveStudentPortalBootstrap(
       },
     };
 
-    const subjectStrength: Record<PracticeSubject, SubjectStrengthStat> = {
+    const subjectStrength: Record<string, SubjectStrengthStat> = {
       Mathematics: { ...EMPTY_SUBJECT_STRENGTH.Mathematics },
+      English: { ...EMPTY_SUBJECT_STRENGTH.English },
       Physics: { ...EMPTY_SUBJECT_STRENGTH.Physics },
       Chemistry: { ...EMPTY_SUBJECT_STRENGTH.Chemistry },
       Biology: { ...EMPTY_SUBJECT_STRENGTH.Biology },
-      English: { ...EMPTY_SUBJECT_STRENGTH.English },
     };
     for (const s of b.trackRecord?.subjectStrength ?? []) {
-      const key = subjectToPracticeSubject(s.subject);
+      const key = s.subject || "General";
+      if (!subjectStrength[key]) {
+        subjectStrength[key] = {
+          attempted: 0,
+          correct: 0,
+          topics: 0,
+          mcqs: 0,
+          ...getSubjectVisualMeta(key),
+        };
+      }
       const cur = subjectStrength[key];
       cur.attempted += s.attempted;
       cur.correct += s.correct;
@@ -884,15 +1057,10 @@ export async function fetchLiveStudentPortalBootstrap(
     }
 
     // Syllabus topics from real SchemeOfWork, enriched with standard HQB syllabus items if a subject has 0 school rows
-    const syllabusBySubject: Record<PracticeSubject, SyllabusTopic[]> = {
-      Mathematics: [],
-      Physics: [],
-      Chemistry: [],
-      Biology: [],
-      English: [],
-    };
+    const syllabusBySubject: Record<string, SyllabusTopic[]> = {};
     for (const tp of b.syllabusTopics ?? []) {
-      const subj = subjectToPracticeSubject(tp.subject);
+      const subj = tp.subject || "General";
+      if (!syllabusBySubject[subj]) syllabusBySubject[subj] = [];
       syllabusBySubject[subj].push({
         id: tp.id,
         name: tp.topic,
@@ -900,12 +1068,14 @@ export async function fetchLiveStudentPortalBootstrap(
         done: tp.masteryPct >= 75,
       });
     }
-    (Object.keys(syllabusBySubject) as PracticeSubject[]).forEach((subj) => {
-      if (syllabusBySubject[subj].length === 0) {
-        syllabusBySubject[subj] = STANDARD_SYLLABUS_TOPICS[subj].map((t) => ({ ...t }));
+    for (const sub of CANONICAL_HQB_SUBJECTS) {
+      if (!syllabusBySubject[sub.label] || syllabusBySubject[sub.label].length === 0) {
+        syllabusBySubject[sub.label] = getDefaultTopicsForSubject(sub.label);
       }
-      subjectStrength[subj].topics = syllabusBySubject[subj].length;
-    });
+      if (subjectStrength[sub.label]) {
+        subjectStrength[sub.label].topics = syllabusBySubject[sub.label].length;
+      }
+    }
 
     const rawWeekly = b.trackRecord?.weeklyStudyData ?? [];
     const maxMins = Math.max(30, ...rawWeekly.map((d) => d.mins));
@@ -921,6 +1091,31 @@ export async function fetchLiveStudentPortalBootstrap(
             hrs: 0,
             pct: 8,
           }));
+
+    const weeklyTotalMins = rawWeekly.reduce((sum, d) => sum + d.mins, 0);
+    const trackRecordPeriods: Record<TrackRecordPeriodKey, TrackRecordPeriodSummary> = {
+      weekly: mapRawPeriodSummary(
+        b.trackRecord?.periods?.weekly,
+        weeklyStudyData,
+        examStrength,
+        subjectStrength,
+        weeklyTotalMins,
+      ),
+      monthly: mapRawPeriodSummary(
+        b.trackRecord?.periods?.monthly,
+        ["Wk 1", "Wk 2", "Wk 3", "Wk 4"].map((day) => ({ day, hrs: 0, pct: 8 })),
+        examStrength,
+        subjectStrength,
+        b.profile?.totalStudyMinutes ?? 0,
+      ),
+      allTime: mapRawPeriodSummary(
+        b.trackRecord?.periods?.allTime,
+        ["Jul", "Aug", "Sep", "Oct", "Nov", "Dec"].map((day) => ({ day, hrs: 0, pct: 8 })),
+        examStrength,
+        subjectStrength,
+        b.profile?.totalStudyMinutes ?? 0,
+      ),
+    };
 
     const cbtChallenges = (b.cbtChallenges ?? []).map(mapRawChallengeToCbt);
 
@@ -966,6 +1161,7 @@ export async function fetchLiveStudentPortalBootstrap(
       examStrength,
       subjectStrength,
       weeklyStudyData,
+      trackRecordPeriods,
       syllabusTopics: syllabusBySubject,
       cbtChallenges,
       schoolRanks,
@@ -1014,19 +1210,16 @@ export async function fetchLiveStudentPortalBootstrap(
     };
   }
 
-  const syllabusTopics: Record<PracticeSubject, SyllabusTopic[]> = {
-    Mathematics: STANDARD_SYLLABUS_TOPICS.Mathematics.map((t) => ({ ...t })),
-    Physics: STANDARD_SYLLABUS_TOPICS.Physics.map((t) => ({ ...t })),
-    Chemistry: STANDARD_SYLLABUS_TOPICS.Chemistry.map((t) => ({ ...t })),
-    Biology: STANDARD_SYLLABUS_TOPICS.Biology.map((t) => ({ ...t })),
-    English: STANDARD_SYLLABUS_TOPICS.English.map((t) => ({ ...t })),
-  };
-  const subjectStrength: Record<PracticeSubject, SubjectStrengthStat> = {
+  const syllabusTopics: Record<string, SyllabusTopic[]> = {};
+  for (const sub of CANONICAL_HQB_SUBJECTS) {
+    syllabusTopics[sub.label] = getDefaultTopicsForSubject(sub.label);
+  }
+  const subjectStrength: Record<string, SubjectStrengthStat> = {
     Mathematics: { ...EMPTY_SUBJECT_STRENGTH.Mathematics, topics: syllabusTopics.Mathematics.length },
+    English: { ...EMPTY_SUBJECT_STRENGTH.English, topics: syllabusTopics.English.length },
     Physics: { ...EMPTY_SUBJECT_STRENGTH.Physics, topics: syllabusTopics.Physics.length },
     Chemistry: { ...EMPTY_SUBJECT_STRENGTH.Chemistry, topics: syllabusTopics.Chemistry.length },
     Biology: { ...EMPTY_SUBJECT_STRENGTH.Biology, topics: syllabusTopics.Biology.length },
-    English: { ...EMPTY_SUBJECT_STRENGTH.English, topics: syllabusTopics.English.length },
   };
 
   const fallbackBundle: LivePortalHydrationBundle = {
@@ -1058,6 +1251,7 @@ export async function fetchLiveStudentPortalBootstrap(
       hrs: 0,
       pct: 8,
     })),
+    trackRecordPeriods: createEmptyTrackRecordPeriods(),
     syllabusTopics,
     cbtChallenges: [],
     schoolRanks: [],
@@ -1246,6 +1440,7 @@ export async function joinPeerChallengeByCode(
       year?: string;
       text: string;
       options: string[];
+      diagramUrl?: string;
     }>;
   }>(
     `/student/${encodeURIComponent(slug)}/portal/challenges/invite/${encodeURIComponent(code.trim().toUpperCase())}/join`,
@@ -1261,6 +1456,7 @@ export async function joinPeerChallengeByCode(
     year: q.year ? Number(q.year) || undefined : undefined,
     prompt: q.text,
     options: q.options,
+    ...(q.diagramUrl ? { diagramUrl: q.diagramUrl } : {}),
   }));
 
   return {

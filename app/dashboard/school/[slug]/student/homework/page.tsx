@@ -1,27 +1,7 @@
 "use client";
 
-import { useEffect, useState, useCallback, use } from "react";
-import Link from "next/link";
-import { useOrganization } from "@/hooks/useOrganization";
-import { apiFetch } from "@/lib/api";
-import { toast } from "sonner";
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Badge } from "@/components/ui/badge";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { use, useCallback, useEffect, useMemo, useState } from "react";
 import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { Skeleton } from "@/components/ui/skeleton";
-import { DiscussionBoard } from "@/components/dashboard/DiscussionBoard";
-import {
-  ArrowLeft,
   BookOpen,
   CheckCircle2,
   Clock,
@@ -32,7 +12,14 @@ import {
   MessageSquare,
   Search,
   Upload,
+  X,
 } from "lucide-react";
+import { toast } from "sonner";
+import { DiscussionBoard } from "@/components/dashboard/DiscussionBoard";
+import { PortalHeader } from "@/components/student-portal/PortalHeader";
+import { useEscapeKey } from "@/components/student-portal/useEscapeKey";
+import { useOrganization } from "@/hooks/useOrganization";
+import { apiFetch } from "@/lib/api";
 
 type HomeworkSubmission = {
   id: string;
@@ -98,18 +85,23 @@ export default function StudentHomeworkPage({
   const [loadingHw, setLoadingHw] = useState(true);
   const [loadingMat, setLoadingMat] = useState(true);
 
-  // Filters & search
   const [hwSearch, setHwSearch] = useState("");
   const [selectedSubject, setSelectedSubject] = useState<string>("ALL");
   const [matSearch, setMatSearch] = useState("");
 
-  // Submit dialog state
   const [submittingHw, setSubmittingHw] = useState<StudentHomework | null>(null);
   const [fileUrlInput, setFileUrlInput] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
 
-  // Discussion sheet
   const [activeMaterial, setActiveMaterial] = useState<{ id: string; title: string } | null>(null);
+
+  const closeSubmitModal = useCallback(() => {
+    if (isSubmitting) return;
+    setSubmittingHw(null);
+    setFileUrlInput("");
+  }, [isSubmitting]);
+
+  useEscapeKey(Boolean(submittingHw), closeSubmitModal);
 
   const loadData = useCallback(async () => {
     try {
@@ -125,7 +117,10 @@ export default function StudentHomeworkPage({
         }).catch(() => []),
       ]);
       setHomeworkList(Array.isArray(hwRes) ? hwRes : []);
-      const combined = [...classMat, ...genMat];
+      const combined = [
+        ...(Array.isArray(classMat) ? classMat : []),
+        ...(Array.isArray(genMat) ? genMat : []),
+      ];
       const unique = Array.from(new Map(combined.map((m) => [m.id, m])).values());
       setMaterials(unique);
     } finally {
@@ -138,36 +133,52 @@ export default function StudentHomeworkPage({
     void loadData();
   }, [loadData]);
 
-  // Derived subjects from homework list
-  const subjects = Array.from(
-    new Map(
-      homeworkList
-        .map((hw) => hw.subject)
-        .filter(Boolean)
-        .map((s) => [s!.id, s!.name]),
-    ).entries(),
-  );
+  const subjects = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const hw of homeworkList) {
+      if (hw.subject?.id && hw.subject?.name) {
+        map.set(hw.subject.id, hw.subject.name);
+      }
+    }
+    return Array.from(map.entries());
+  }, [homeworkList]);
 
-  const filteredHomework = homeworkList.filter((hw) => {
-    if (selectedSubject !== "ALL" && hw.subjectId !== selectedSubject) return false;
-    if (!hwSearch.trim()) return true;
-    const q = hwSearch.toLowerCase();
-    return (
-      hw.title.toLowerCase().includes(q) ||
-      hw.subject?.name?.toLowerCase().includes(q) ||
-      hw.description?.toLowerCase().includes(q)
-    );
-  });
+  const counts = useMemo(() => {
+    let pending = 0;
+    let submitted = 0;
+    let graded = 0;
+    for (const hw of homeworkList) {
+      const sub = hw.submissions?.[0];
+      if (!sub) pending += 1;
+      else if (typeof sub.score === "number") graded += 1;
+      else submitted += 1;
+    }
+    return { pending, submitted, graded };
+  }, [homeworkList]);
 
-  const filteredMaterials = materials.filter((m) => {
-    if (!matSearch.trim()) return true;
-    const q = matSearch.toLowerCase();
-    return (
-      m.title.toLowerCase().includes(q) ||
-      m.subject?.name?.toLowerCase().includes(q) ||
-      m.description?.toLowerCase().includes(q)
+  const filteredHomework = useMemo(() => {
+    const q = hwSearch.trim().toLowerCase();
+    return homeworkList.filter((hw) => {
+      if (selectedSubject !== "ALL" && hw.subjectId !== selectedSubject) return false;
+      if (!q) return true;
+      return (
+        hw.title.toLowerCase().includes(q) ||
+        Boolean(hw.subject?.name?.toLowerCase().includes(q)) ||
+        Boolean(hw.description?.toLowerCase().includes(q))
+      );
+    });
+  }, [homeworkList, selectedSubject, hwSearch]);
+
+  const filteredMaterials = useMemo(() => {
+    const q = matSearch.trim().toLowerCase();
+    if (!q) return materials;
+    return materials.filter(
+      (m) =>
+        m.title.toLowerCase().includes(q) ||
+        Boolean(m.subject?.name?.toLowerCase().includes(q)) ||
+        Boolean(m.description?.toLowerCase().includes(q)),
     );
-  });
+  }, [materials, matSearch]);
 
   async function handleConfirmSubmit() {
     if (!submittingHw) return;
@@ -192,86 +203,139 @@ export default function StudentHomeworkPage({
       setFileUrlInput("");
       await loadData();
     } catch {
-      // apiFetch toasts errors
+      // apiFetch handles toast feedback
     } finally {
       setIsSubmitting(false);
     }
   }
 
   return (
-    <div className="space-y-6">
-      {/* Header */}
-      <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-        <div className="hidden md:flex items-center gap-3">
-          <Link
-            href={`/dashboard/school/${slug}`}
-            aria-label="Back to dashboard"
-            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-slate-200 bg-white hover:bg-slate-50 transition-colors"
-          >
-            <ArrowLeft className="h-4 w-4 text-slate-700" />
-          </Link>
-          <div>
-            <h1 className="text-xl font-bold tracking-tight text-slate-950 sm:text-2xl">
-              Homework & Study Materials
-            </h1>
-            <p className="text-xs sm:text-sm text-slate-500 font-medium mt-0.5">
-              Assignments set for your class and study resources uploaded by your teachers.
-            </p>
-          </div>
+    <div className="portal-animate-view space-y-5">
+      <PortalHeader
+        title="Homework"
+        subtitle="Assignments & study materials"
+        icon="clipboard-list"
+        iconBgClass="bg-[#F5C518]"
+      />
+
+      {/* Status overview pills */}
+      {!loadingHw && homeworkList.length > 0 && (
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="font-display inline-flex items-center gap-1.5 rounded-full border-[1.5px] border-[#171714] bg-[#F5C518] px-3 py-1 text-xs font-bold text-[#171714] tabular-nums">
+            <Clock className="h-3.5 w-3.5" aria-hidden="true" />
+            {counts.pending} Pending
+          </span>
+          <span className="font-display inline-flex items-center gap-1.5 rounded-full border-[1.5px] border-[#171714] bg-[#BAE6FD] px-3 py-1 text-xs font-bold text-[#171714] tabular-nums">
+            <Upload className="h-3.5 w-3.5" aria-hidden="true" />
+            {counts.submitted} Submitted
+          </span>
+          <span className="font-display inline-flex items-center gap-1.5 rounded-full border-[1.5px] border-[#171714] bg-[#86EFAC] px-3 py-1 text-xs font-bold text-[#171714] tabular-nums">
+            <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
+            {counts.graded} Graded
+          </span>
         </div>
+      )}
+
+      {/* Tactile segmented tab switcher */}
+      <div
+        role="tablist"
+        aria-label="Homework sections"
+        className="grid grid-cols-2 gap-1 rounded-full border-[1.5px] border-[#171714] bg-white p-1"
+      >
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === "assignments"}
+          onClick={() => setActiveTab("assignments")}
+          className={`font-display flex min-h-11 items-center justify-center gap-2 rounded-full px-3 text-xs font-bold transition sm:text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#171714] focus-visible:ring-offset-1 ${
+            activeTab === "assignments"
+              ? "bg-[#171714] text-white"
+              : "text-[#171714]/75 hover:bg-[#FAFAF8] hover:text-[#171714]"
+          }`}
+        >
+          <BookOpen className="h-4 w-4 shrink-0" aria-hidden="true" />
+          <span>Assignments</span>
+          <span
+            className={`rounded-full px-2 py-0.5 text-[11px] font-bold tabular-nums ${
+              activeTab === "assignments"
+                ? "bg-[#F5C518] text-[#171714]"
+                : "bg-[#171714]/10 text-[#171714]"
+            }`}
+          >
+            {homeworkList.length}
+          </span>
+        </button>
+
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === "materials"}
+          onClick={() => setActiveTab("materials")}
+          className={`font-display flex min-h-11 items-center justify-center gap-2 rounded-full px-3 text-xs font-bold transition sm:text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#171714] focus-visible:ring-offset-1 ${
+            activeTab === "materials"
+              ? "bg-[#171714] text-white"
+              : "text-[#171714]/75 hover:bg-[#FAFAF8] hover:text-[#171714]"
+          }`}
+        >
+          <Library className="h-4 w-4 shrink-0" aria-hidden="true" />
+          <span>Study Materials</span>
+          <span
+            className={`rounded-full px-2 py-0.5 text-[11px] font-bold tabular-nums ${
+              activeTab === "materials"
+                ? "bg-[#C4B5FD] text-[#171714]"
+                : "bg-[#171714]/10 text-[#171714]"
+            }`}
+          >
+            {materials.length}
+          </span>
+        </button>
       </div>
 
-      <Tabs value={activeTab} onValueChange={(v) => setActiveTab(v as "assignments" | "materials")} className="space-y-6">
-        <TabsList className="bg-slate-100 p-1">
-          <TabsTrigger value="assignments" className="gap-2 text-xs font-semibold sm:text-sm">
-            <BookOpen className="h-4 w-4" />
-            <span>Assignments</span>
-            <span className="rounded-full bg-[#EEF0FF] px-2 py-0.5 text-xs font-bold text-[#1447E6]">
-              {homeworkList.length}
-            </span>
-          </TabsTrigger>
-          <TabsTrigger value="materials" className="gap-2 text-xs font-semibold sm:text-sm">
-            <Library className="h-4 w-4" />
-            <span>Study Materials</span>
-            <span className="rounded-full bg-slate-200 px-2 py-0.5 text-[11px] font-bold text-slate-700">
-              {materials.length}
-            </span>
-          </TabsTrigger>
-        </TabsList>
-
-        {/* TAB 1: ASSIGNMENTS */}
-        <TabsContent value="assignments" className="space-y-4 outline-none">
-          {/* Filter Bar */}
-          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-            <div className="relative flex-1">
-              <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
-              <Input
+      {/* TAB 1: ASSIGNMENTS */}
+      {activeTab === "assignments" && (
+        <section aria-label="Homework assignments" className="space-y-4">
+          <div className="space-y-3">
+            <div className="relative">
+              <Search
+                className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#171714]/60"
+                aria-hidden="true"
+              />
+              <input
+                type="search"
                 placeholder="Search assignments by topic or subject..."
                 value={hwSearch}
                 onChange={(e) => setHwSearch(e.target.value)}
-                className="pl-9 bg-white"
+                aria-label="Search assignments"
+                className="min-h-11 w-full rounded-2xl border-[1.5px] border-[#171714] bg-white pl-10 pr-4 text-sm font-medium text-[#171714] placeholder:text-[#171714]/55 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#171714] focus-visible:ring-offset-2"
               />
             </div>
+
             {subjects.length > 0 && (
               <div className="flex flex-wrap gap-1.5">
-                <Button
-                  size="sm"
-                  variant={selectedSubject === "ALL" ? "default" : "outline"}
+                <button
+                  type="button"
                   onClick={() => setSelectedSubject("ALL")}
-                  className={selectedSubject === "ALL" ? "bg-blue-600 hover:bg-blue-700" : "bg-white"}
+                  className={`font-display min-h-10 rounded-full border-[1.5px] border-[#171714] px-3.5 text-xs font-bold transition active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#171714] focus-visible:ring-offset-2 ${
+                    selectedSubject === "ALL"
+                      ? "bg-[#171714] text-white"
+                      : "bg-white text-[#171714] hover:bg-[#F5C518]/30"
+                  }`}
                 >
                   All subjects
-                </Button>
+                </button>
                 {subjects.map(([id, name]) => (
-                  <Button
+                  <button
                     key={id}
-                    size="sm"
-                    variant={selectedSubject === id ? "default" : "outline"}
+                    type="button"
                     onClick={() => setSelectedSubject(id)}
-                    className={selectedSubject === id ? "bg-blue-600 hover:bg-blue-700" : "bg-white"}
+                    className={`font-display min-h-10 rounded-full border-[1.5px] border-[#171714] px-3.5 text-xs font-bold transition active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#171714] focus-visible:ring-offset-2 ${
+                      selectedSubject === id
+                        ? "bg-[#171714] text-white"
+                        : "bg-white text-[#171714] hover:bg-[#C4B5FD]/35"
+                    }`}
                   >
                     {name}
-                  </Button>
+                  </button>
                 ))}
               </div>
             )}
@@ -280,21 +344,26 @@ export default function StudentHomeworkPage({
           {loadingHw ? (
             <div className="grid gap-4 sm:grid-cols-2">
               {Array.from({ length: 4 }).map((_, i) => (
-                <Skeleton key={i} className="h-48 rounded-2xl" />
+                <div
+                  key={i}
+                  className="h-48 animate-pulse rounded-[20px] border-[1.5px] border-[#171714]/15 bg-white"
+                />
               ))}
             </div>
           ) : filteredHomework.length === 0 ? (
-            <Card className="rounded-2xl border border-slate-100 p-8 text-center bg-white">
-              <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-blue-50 text-blue-600 mb-3">
-                <CheckCircle2 className="h-6 w-6" />
+            <div className="portal-task-card bg-white p-8 text-center">
+              <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-2xl border-[1.5px] border-[#171714] bg-[#86EFAC] text-[#171714]">
+                <CheckCircle2 className="h-6 w-6" aria-hidden="true" />
               </div>
-              <h3 className="text-base font-bold text-slate-900">All caught up!</h3>
-              <p className="mt-1 text-xs sm:text-sm text-slate-500 max-w-md mx-auto">
+              <h2 className="font-display text-lg font-bold text-[#171714]">
+                All caught up!
+              </h2>
+              <p className="mx-auto mt-1 max-w-md text-xs font-medium text-[#171714]/70 sm:text-sm">
                 {hwSearch || selectedSubject !== "ALL"
                   ? "No assignments match your search or filter criteria."
                   : "No homework assignments are currently pending for your class."}
               </p>
-            </Card>
+            </div>
           ) : (
             <div className="grid gap-4 sm:grid-cols-2">
               {filteredHomework.map((hw) => {
@@ -303,277 +372,342 @@ export default function StudentHomeworkPage({
                 const isGraded = typeof submission?.score === "number";
                 const due = formatDueDate(hw.dueDate);
 
-                return (
-                  <Card key={hw.id} className="rounded-2xl border border-slate-200/80 bg-white shadow-sm flex flex-col justify-between">
-                    <CardHeader className="pb-3">
-                      <div className="flex items-start justify-between gap-2">
-                        <div className="min-w-0 flex-1">
-                          <div className="flex items-center gap-2 flex-wrap mb-1">
-                            <span className="inline-flex items-center rounded-full bg-blue-50 px-2.5 py-0.5 text-xs font-semibold text-blue-700">
-                              {hw.subject?.name || "Subject"}
-                            </span>
-                            {hw.totalMarks ? (
-                              <span className="text-xs text-slate-500 font-medium">
-                                {hw.totalMarks} marks
-                              </span>
-                            ) : null}
-                          </div>
-                          <CardTitle className="text-base font-bold text-slate-900 leading-snug">
-                            {hw.title}
-                          </CardTitle>
-                        </div>
-                        {isSubmitted ? (
-                          <Badge className="bg-emerald-50 text-emerald-700 border-emerald-200 shrink-0 font-bold">
-                            {isGraded ? "Graded" : "Submitted"}
-                          </Badge>
-                        ) : due.overdue ? (
-                          <Badge className="bg-red-50 text-red-700 border-red-200 shrink-0 font-bold">
-                            Overdue
-                          </Badge>
-                        ) : (
-                          <Badge className="bg-amber-50 text-amber-700 border-amber-200 shrink-0 font-bold">
-                            Pending
-                          </Badge>
-                        )}
-                      </div>
-                      {hw.description && (
-                        <CardDescription className="text-xs text-slate-600 font-normal line-clamp-3 mt-1.5 whitespace-pre-line">
-                          {hw.description}
-                        </CardDescription>
-                      )}
-                    </CardHeader>
+                const statusPillClass = isGraded
+                  ? "bg-[#86EFAC] text-[#171714]"
+                  : isSubmitted
+                    ? "bg-[#BAE6FD] text-[#171714]"
+                    : due.overdue
+                      ? "bg-[#F9A8D4] text-[#171714]"
+                      : "bg-[#F5C518] text-[#171714]";
+                const statusText = isGraded
+                  ? "Graded"
+                  : isSubmitted
+                    ? "Submitted"
+                    : due.overdue
+                      ? "Overdue"
+                      : "Pending";
 
-                    <CardContent className="space-y-3 pt-0">
-                      {/* Teacher Resource File */}
+                return (
+                  <article
+                    key={hw.id}
+                    className="portal-task-card flex flex-col justify-between gap-4 bg-white p-4 sm:p-5"
+                  >
+                    <div className="space-y-2.5">
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="font-display inline-flex items-center rounded-full border border-[#171714]/25 bg-[#C4B5FD]/55 px-2.5 py-0.5 text-[11px] font-bold text-[#171714]">
+                            {hw.subject?.name || "Subject"}
+                          </span>
+                          {hw.totalMarks ? (
+                            <span className="text-xs font-semibold text-[#171714]/70 tabular-nums">
+                              {hw.totalMarks} marks
+                            </span>
+                          ) : null}
+                        </div>
+                        <span
+                          className={`font-display shrink-0 rounded-full border border-[#171714] px-2.5 py-0.5 text-[11px] font-bold ${statusPillClass}`}
+                        >
+                          {statusText}
+                        </span>
+                      </div>
+
+                      <h2 className="font-display text-base font-bold leading-snug text-[#171714]">
+                        {hw.title}
+                      </h2>
+
+                      {hw.description && (
+                        <p className="line-clamp-3 whitespace-pre-line text-xs font-medium leading-relaxed text-[#171714]/75">
+                          {hw.description}
+                        </p>
+                      )}
+                    </div>
+
+                    <div className="space-y-3">
                       {hw.fileUrl && (
                         <a
                           href={hw.fileUrl}
                           target="_blank"
                           rel="noopener noreferrer"
-                          className="flex items-center gap-2 rounded-xl border border-slate-200/70 bg-slate-50 p-2.5 text-xs font-semibold text-slate-800 hover:bg-slate-100 transition-colors"
+                          className="flex min-h-11 items-center gap-2 rounded-xl bg-[#FAFAF8] px-3 py-2 text-xs font-semibold text-[#171714] transition hover:bg-[#BAE6FD]/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#171714]"
                         >
-                          <FileText className="h-4 w-4 text-blue-600 shrink-0" />
-                          <span className="truncate flex-1">Teacher assignment attachment</span>
-                          <ExternalLink className="h-3.5 w-3.5 text-slate-400 shrink-0" />
+                          <FileText className="h-4 w-4 shrink-0 text-[#171714]" aria-hidden="true" />
+                          <span className="flex-1 truncate">Teacher assignment attachment</span>
+                          <ExternalLink className="h-3.5 w-3.5 shrink-0 text-[#171714]/65" aria-hidden="true" />
                         </a>
                       )}
 
-                      {/* Due date & Teacher */}
-                      <div className="flex items-center justify-between text-xs text-slate-500 font-medium">
+                      <div className="flex items-center justify-between gap-2 text-xs font-semibold text-[#171714]/70">
                         <span className="inline-flex items-center gap-1.5">
-                          <Clock className={`h-3.5 w-3.5 ${due.overdue ? "text-red-500" : due.urgent ? "text-amber-500" : "text-slate-400"}`} />
-                          <span className={due.overdue ? "text-red-600 font-semibold" : due.urgent ? "text-amber-700 font-semibold" : ""}>
+                          <Clock className="h-3.5 w-3.5 shrink-0 text-[#171714]" aria-hidden="true" />
+                          <span className={due.overdue ? "font-bold text-[#BE123C]" : ""}>
                             {due.label}
                           </span>
                         </span>
                         {hw.createdBy?.user?.name && (
-                          <span className="truncate max-w-[140px]">By {hw.createdBy.user.name}</span>
+                          <span className="max-w-[150px] truncate">
+                            By {hw.createdBy.user.name}
+                          </span>
                         )}
                       </div>
 
-                      {/* Submission Status or Action */}
-                      <div className="pt-2 border-t border-slate-100">
+                      <div className="border-t border-[#171714]/12 pt-3">
                         {isSubmitted ? (
                           <div className="space-y-2">
                             <div className="flex items-center justify-between text-xs">
-                              <span className="text-slate-500 font-medium">Your work:</span>
+                              <span className="font-semibold text-[#171714]/70">Your work:</span>
                               <a
                                 href={submission!.fileUrl}
                                 target="_blank"
                                 rel="noopener noreferrer"
-                                className="inline-flex items-center gap-1 font-bold text-blue-700 hover:underline"
+                                className="font-display inline-flex items-center gap-1 font-bold text-[#171714] underline decoration-[#171714]/40 underline-offset-4 hover:decoration-[#171714]"
                               >
-                                View submission <ExternalLink className="h-3 w-3" />
+                                View submission
+                                <ExternalLink className="h-3 w-3" aria-hidden="true" />
                               </a>
                             </div>
                             {isGraded ? (
-                              <div className="rounded-xl bg-emerald-50 p-3 text-xs text-emerald-900 border border-emerald-100">
-                                <div className="flex items-center justify-between font-bold">
-                                  <span>Score:</span>
-                                  <span>{submission!.score} / {hw.totalMarks || 100}</span>
+                              <div className="rounded-xl bg-[#86EFAC]/35 p-3 text-xs text-[#171714]">
+                                <div className="font-display flex items-center justify-between font-bold tabular-nums">
+                                  <span>Score</span>
+                                  <span>
+                                    {submission!.score} / {hw.totalMarks || 100}
+                                  </span>
                                 </div>
                                 {submission!.feedback && (
-                                  <p className="mt-1 text-slate-700 font-normal">
-                                    <span className="font-semibold text-emerald-800">Feedback: </span>
+                                  <p className="mt-1 font-medium leading-relaxed text-[#171714]/85">
+                                    <span className="font-bold">Feedback: </span>
                                     {submission!.feedback}
                                   </p>
                                 )}
                               </div>
                             ) : (
-                              <p className="text-[11px] text-slate-400 font-medium">
-                                Submitted on {new Date(submission!.submittedAt).toLocaleDateString("en-US", { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })}. Awaiting teacher grading.
+                              <p className="text-xs font-medium text-[#171714]/65">
+                                Submitted on{" "}
+                                {new Date(submission!.submittedAt).toLocaleDateString("en-US", {
+                                  month: "short",
+                                  day: "numeric",
+                                  hour: "2-digit",
+                                  minute: "2-digit",
+                                })}
+                                . Awaiting teacher grading.
                               </p>
                             )}
                           </div>
                         ) : (
-                          <Button
+                          <button
+                            type="button"
                             onClick={() => {
                               setSubmittingHw(hw);
                               setFileUrlInput("");
                             }}
-                            className="w-full min-h-11 bg-blue-600 hover:bg-blue-700 font-bold text-xs sm:text-sm gap-2"
+                            className="font-display flex min-h-11 w-full items-center justify-center gap-2 rounded-full bg-[#171714] px-4 text-xs font-bold text-white transition hover:bg-[#171714]/90 active:scale-[0.98] sm:text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#171714] focus-visible:ring-offset-2"
                           >
-                            <Upload className="h-4 w-4" />
+                            <Upload className="h-4 w-4" aria-hidden="true" />
                             Submit Homework
-                          </Button>
+                          </button>
                         )}
                       </div>
-                    </CardContent>
-                  </Card>
+                    </div>
+                  </article>
                 );
               })}
             </div>
           )}
-        </TabsContent>
+        </section>
+      )}
 
-        {/* TAB 2: STUDY MATERIALS */}
-        <TabsContent value="materials" className="space-y-4 outline-none">
+      {/* TAB 2: STUDY MATERIALS */}
+      {activeTab === "materials" && (
+        <section aria-label="Study materials" className="space-y-4">
           <div className="relative">
-            <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
-            <Input
+            <Search
+              className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#171714]/60"
+              aria-hidden="true"
+            />
+            <input
+              type="search"
               placeholder="Search study materials by title or keyword..."
               value={matSearch}
               onChange={(e) => setMatSearch(e.target.value)}
-              className="pl-9 bg-white"
+              aria-label="Search study materials"
+              className="min-h-11 w-full rounded-2xl border-[1.5px] border-[#171714] bg-white pl-10 pr-4 text-sm font-medium text-[#171714] placeholder:text-[#171714]/55 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#171714] focus-visible:ring-offset-2"
             />
           </div>
 
           {loadingMat ? (
             <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
               {Array.from({ length: 6 }).map((_, i) => (
-                <Skeleton key={i} className="h-40 rounded-2xl" />
+                <div
+                  key={i}
+                  className="h-40 animate-pulse rounded-[20px] border-[1.5px] border-[#171714]/15 bg-white"
+                />
               ))}
             </div>
           ) : filteredMaterials.length === 0 ? (
-            <Card className="rounded-2xl border border-slate-100 p-8 text-center bg-white">
-              <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-blue-50 text-blue-600 mb-3">
-                <Library className="h-6 w-6" />
+            <div className="portal-task-card bg-white p-8 text-center">
+              <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-2xl border-[1.5px] border-[#171714] bg-[#C4B5FD] text-[#171714]">
+                <Library className="h-6 w-6" aria-hidden="true" />
               </div>
-              <h3 className="text-base font-bold text-slate-900">No study materials found</h3>
-              <p className="mt-1 text-xs sm:text-sm text-slate-500 max-w-md mx-auto">
+              <h2 className="font-display text-lg font-bold text-[#171714]">
+                No study materials found
+              </h2>
+              <p className="mx-auto mt-1 max-w-md text-xs font-medium text-[#171714]/70 sm:text-sm">
                 {matSearch
                   ? "No materials match your search keyword."
                   : "Your teachers haven't uploaded study materials for this class yet."}
               </p>
-            </Card>
+            </div>
           ) : (
             <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
               {filteredMaterials.map((mat) => (
-                <Card key={mat.id} className="rounded-2xl border border-slate-200/80 bg-white shadow-sm flex flex-col justify-between">
-                  <CardHeader className="pb-3">
+                <article
+                  key={mat.id}
+                  className="portal-task-card flex flex-col justify-between gap-4 bg-white p-4"
+                >
+                  <div className="space-y-2">
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0 flex-1">
                         {mat.subject?.name && (
-                          <span className="inline-flex items-center rounded-full bg-blue-50 px-2 py-0.5 text-[11px] font-semibold text-blue-700 mb-1">
+                          <span className="font-display mb-1.5 inline-flex items-center rounded-full border border-[#171714]/25 bg-[#BAE6FD]/60 px-2.5 py-0.5 text-[11px] font-bold text-[#171714]">
                             {mat.subject.name}
                           </span>
                         )}
-                        <CardTitle className="text-sm font-bold text-slate-900 leading-snug line-clamp-2">
+                        <h3 className="font-display line-clamp-2 text-sm font-bold leading-snug text-[#171714]">
                           {mat.title}
-                        </CardTitle>
+                        </h3>
                       </div>
-                      <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-blue-50 text-blue-600">
-                        <FileText className="h-4 w-4" />
+                      <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border-[1.5px] border-[#171714] bg-[#F5C518] text-[#171714]">
+                        <FileText className="h-4 w-4" aria-hidden="true" />
                       </div>
                     </div>
+
                     {mat.description && (
-                      <CardDescription className="text-xs text-slate-600 font-normal line-clamp-2 mt-1">
+                      <p className="line-clamp-2 text-xs font-medium text-[#171714]/70">
                         {mat.description}
-                      </CardDescription>
+                      </p>
                     )}
-                  </CardHeader>
+                  </div>
 
-                  <CardContent className="space-y-3 pt-0">
-                    <div className="text-[11px] text-slate-400 font-medium">
+                  <div className="space-y-3">
+                    <p className="text-xs font-semibold text-[#171714]/65">
                       {mat.uploadedBy?.user?.name && `By ${mat.uploadedBy.user.name} · `}
-                      {new Date(mat.createdAt).toLocaleDateString("en-US", { month: "short", day: "numeric" })}
-                    </div>
+                      {new Date(mat.createdAt).toLocaleDateString("en-US", {
+                        month: "short",
+                        day: "numeric",
+                      })}
+                    </p>
 
-                    <div className="grid grid-cols-2 gap-2 pt-2 border-t border-slate-100">
+                    <div className="grid grid-cols-2 gap-2 border-t border-[#171714]/12 pt-3">
                       <a
                         href={mat.fileUrl}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="inline-flex min-h-11 items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 text-xs font-bold text-slate-800 hover:bg-slate-50 transition-colors"
+                        className="font-display inline-flex min-h-11 items-center justify-center gap-1.5 rounded-full border-[1.5px] border-[#171714] bg-white px-3 text-xs font-bold text-[#171714] transition hover:bg-[#FAFAF8] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#171714]"
                       >
-                        <ExternalLink className="h-3.5 w-3.5 text-slate-500" />
+                        <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
                         Open File
                       </a>
-                      <Button
+                      <button
                         type="button"
-                        variant="outline"
                         onClick={() => setActiveMaterial({ id: mat.id, title: mat.title })}
-                        className="min-h-11 text-xs font-bold text-blue-700 border-blue-200 hover:bg-blue-50 gap-1.5"
+                        className="font-display inline-flex min-h-11 items-center justify-center gap-1.5 rounded-full border-[1.5px] border-[#171714] bg-[#C4B5FD] px-3 text-xs font-bold text-[#171714] transition hover:bg-[#C4B5FD]/85 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#171714]"
                       >
-                        <MessageSquare className="h-3.5 w-3.5 text-blue-600" />
+                        <MessageSquare className="h-3.5 w-3.5" aria-hidden="true" />
                         Discuss
-                      </Button>
+                      </button>
                     </div>
-                  </CardContent>
-                </Card>
+                  </div>
+                </article>
               ))}
             </div>
           )}
-        </TabsContent>
-      </Tabs>
+        </section>
+      )}
 
-      {/* SUBMISSION DIALOG */}
-      <Dialog open={Boolean(submittingHw)} onOpenChange={(open) => !open && setSubmittingHw(null)}>
-        <DialogContent className="sm:max-w-md p-6">
-          <DialogHeader>
-            <DialogTitle className="text-lg font-bold text-slate-900">
-              Submit Assignment
-            </DialogTitle>
-            <DialogDescription className="text-xs text-slate-500">
-              {submittingHw?.title} ({submittingHw?.subject?.name})
-            </DialogDescription>
-          </DialogHeader>
+      {/* TACTILE SUBMISSION MODAL */}
+      {submittingHw && (
+        <div
+          className="fixed inset-0 z-50 flex items-end justify-center bg-[#171714]/55 p-3 backdrop-blur-[2px] sm:items-center sm:p-4"
+          onClick={closeSubmitModal}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="submit-hw-modal-title"
+            onClick={(e) => e.stopPropagation()}
+            className="portal-animate-sheet w-full max-w-md rounded-[28px] border-[1.5px] border-[#171714] bg-[#FAFAF8] p-5 shadow-[0_24px_48px_-16px_rgba(23,23,20,0.4)] sm:p-6"
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border-[1.5px] border-[#171714] bg-[#F5C518] text-[#171714]">
+                  <Upload className="h-5 w-5" aria-hidden="true" />
+                </span>
+                <div>
+                  <h2
+                    id="submit-hw-modal-title"
+                    className="font-display text-lg font-bold text-[#171714]"
+                  >
+                    Submit Assignment
+                  </h2>
+                  <p className="text-xs font-semibold text-[#171714]/70">
+                    {submittingHw.title} ({submittingHw.subject?.name || "Subject"})
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={closeSubmitModal}
+                aria-label="Close submit assignment dialog"
+                className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full border-[1.5px] border-[#171714] bg-white text-[#171714] transition hover:bg-[#171714] hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#171714]"
+              >
+                <X className="h-4 w-4" aria-hidden="true" />
+              </button>
+            </div>
 
-          <div className="space-y-3 py-3">
-            <div className="space-y-1.5">
-              <label htmlFor="submit-file-url" className="text-xs font-bold uppercase tracking-wider text-slate-700">
+            <div className="mt-5 space-y-2">
+              <label
+                htmlFor="submit-file-url"
+                className="font-display block text-xs font-bold uppercase tracking-wider text-[#171714]"
+              >
                 File Link *
               </label>
-              <Input
+              <input
                 id="submit-file-url"
+                type="url"
                 placeholder="https://drive.google.com/..."
                 value={fileUrlInput}
                 onChange={(e) => setFileUrlInput(e.target.value)}
                 autoFocus
-                className="bg-white"
+                className="min-h-11 w-full rounded-2xl border-[1.5px] border-[#171714] bg-white px-3.5 text-sm font-medium text-[#171714] placeholder:text-[#171714]/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#171714] focus-visible:ring-offset-2"
               />
-              <p className="text-[11px] text-slate-500 font-medium">
+              <p className="text-xs font-medium text-[#171714]/70">
                 Paste a public or shareable link to your document (Google Drive, Dropbox, OneDrive, etc.).
               </p>
             </div>
+
+            <div className="mt-6 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+              <button
+                type="button"
+                disabled={isSubmitting}
+                onClick={closeSubmitModal}
+                className="font-display min-h-11 rounded-full border-[1.5px] border-[#171714] bg-white px-5 text-sm font-bold text-[#171714] transition hover:bg-[#171714]/5 disabled:opacity-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={isSubmitting || !fileUrlInput.trim()}
+                onClick={() => void handleConfirmSubmit()}
+                className="font-display inline-flex min-h-11 items-center justify-center gap-2 rounded-full bg-[#171714] px-5 text-sm font-bold text-white transition hover:bg-[#171714]/90 disabled:opacity-50"
+              >
+                {isSubmitting && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}
+                Confirm Submission
+              </button>
+            </div>
           </div>
+        </div>
+      )}
 
-          <DialogFooter className="gap-2 sm:gap-0">
-            <Button
-              type="button"
-              variant="outline"
-              disabled={isSubmitting}
-              onClick={() => {
-                setSubmittingHw(null);
-                setFileUrlInput("");
-              }}
-            >
-              Cancel
-            </Button>
-            <Button
-              type="button"
-              disabled={isSubmitting || !fileUrlInput.trim()}
-              onClick={handleConfirmSubmit}
-              className="bg-blue-600 hover:bg-blue-700 font-bold gap-2"
-            >
-              {isSubmitting && <Loader2 className="h-4 w-4 animate-spin" />}
-              Confirm Submission
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-
-      {/* DISCUSSION BOARD */}
       {activeMaterial && (
         <DiscussionBoard
           studyMaterialId={activeMaterial.id}
@@ -585,4 +719,3 @@ export default function StudentHomeworkPage({
     </div>
   );
 }
-

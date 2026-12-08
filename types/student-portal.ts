@@ -66,12 +66,30 @@ export type PracticeSubTab = "syllabus" | "track";
 export type RanksSubTab = "list" | "boards" | "school";
 
 export type ExamBoard = "WAEC" | "NECO" | "JAMB";
-export type PracticeSubject =
-  | "Mathematics"
-  | "Physics"
-  | "Chemistry"
-  | "Biology"
-  | "English";
+export type PracticeSubject = string;
+
+export interface HqbSubjectOption {
+  slug: string;
+  label: string;
+}
+
+export type TrackRecordPeriodKey = "weekly" | "monthly" | "allTime";
+
+export interface TrackRecordPeriodSummary {
+  totalMinutes: number;
+  totalAttempted: number;
+  totalCorrect: number;
+  bars: WeeklyStudyPoint[];
+  examStrength: Record<ExamBoard, ExamStrengthStat>;
+  subjectStrength: Array<{
+    subject: string;
+    attempted: number;
+    correct: number;
+    studyMinutes: number;
+    accuracy: number;
+    colorHex: string;
+  }>;
+}
 
 export type ChallengeScope = "School" | "Department" | "City" | "State" | "Peer";
 export type ChallengeScopeFilter = "All" | ChallengeScope;
@@ -282,6 +300,7 @@ export interface SanitizedQuestion {
   year?: number;
   prompt: string;
   options: string[];
+  diagramUrl?: string;
 }
 
 export interface PracticeVerifyResponse {

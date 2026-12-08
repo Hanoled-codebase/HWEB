@@ -102,6 +102,57 @@ describe("student-portal live data hydration", () => {
             subjectStrength: [
               { subject: "Mathematics", attempted: 20, correct: 16, studyMinutes: 45, accuracy: 80 },
             ],
+            periods: {
+              weekly: {
+                totalMinutes: 45,
+                totalAttempted: 20,
+                totalCorrect: 16,
+                bars: ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].map((day) => ({
+                  label: day,
+                  mins: day === "Mon" ? 45 : 0,
+                  questions: day === "Mon" ? 20 : 0,
+                  accuracy: day === "Mon" ? 80 : 0,
+                })),
+                examStrength: {
+                  WAEC: { board: "WAEC", attempted: 20, correct: 16, accuracy: 80 },
+                },
+                subjectStrength: [
+                  { subject: "Mathematics", attempted: 20, correct: 16, studyMinutes: 45, accuracy: 80 },
+                ],
+              },
+              monthly: {
+                totalMinutes: 120,
+                totalAttempted: 55,
+                totalCorrect: 44,
+                bars: [
+                  { label: "Wk 1", mins: 30, questions: 15, accuracy: 80 },
+                  { label: "Wk 2", mins: 45, questions: 20, accuracy: 80 },
+                  { label: "Wk 3", mins: 45, questions: 20, accuracy: 80 },
+                  { label: "This Wk", mins: 0, questions: 0, accuracy: 0 },
+                ],
+                examStrength: {
+                  WAEC: { board: "WAEC", attempted: 55, correct: 44, accuracy: 80 },
+                },
+                subjectStrength: [
+                  { subject: "Mathematics", attempted: 55, correct: 44, studyMinutes: 120, accuracy: 80 },
+                ],
+              },
+              allTime: {
+                totalMinutes: 300,
+                totalAttempted: 150,
+                totalCorrect: 120,
+                bars: [
+                  { label: "Nov", mins: 180, questions: 95, accuracy: 80 },
+                  { label: "Dec", mins: 120, questions: 55, accuracy: 80 },
+                ],
+                examStrength: {
+                  WAEC: { board: "WAEC", attempted: 150, correct: 120, accuracy: 80 },
+                },
+                subjectStrength: [
+                  { subject: "Mathematics", attempted: 150, correct: 120, studyMinutes: 300, accuracy: 80 },
+                ],
+              },
+            },
           },
           cbtChallenges: [
             {
@@ -160,6 +211,10 @@ describe("student-portal live data hydration", () => {
     );
     expect(bundle.cbtChallenges[0].inviteCode).toBe("HNL-TEST1234");
     expect(bundle.cbtChallenges[0].isPeerRoom).toBe(true);
+    expect(bundle.trackRecordPeriods.weekly.totalMinutes).toBe(45);
+    expect(bundle.trackRecordPeriods.monthly.totalMinutes).toBe(120);
+    expect(bundle.trackRecordPeriods.allTime.totalMinutes).toBe(300);
+    expect(bundle.trackRecordPeriods.monthly.bars).toHaveLength(4);
 
     // Second call within 60s TTL serves from cache without extra API hit
     await fetchLiveStudentPortalBootstrap("greenfield");

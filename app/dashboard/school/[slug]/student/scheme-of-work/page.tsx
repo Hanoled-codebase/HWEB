@@ -1,20 +1,9 @@
 "use client";
 
-import { useEffect, useState, use } from "react";
-import Link from "next/link";
+import { use, useEffect, useMemo, useState } from "react";
+import { BookText, ChevronDown, ChevronRight, Search } from "lucide-react";
+import { PortalHeader } from "@/components/student-portal/PortalHeader";
 import { apiFetch } from "@/lib/api";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
-import { Input } from "@/components/ui/input";
-import { Skeleton } from "@/components/ui/skeleton";
-import {
-  ArrowLeft,
-  BookText,
-  ChevronDown,
-  ChevronRight,
-  Search,
-} from "lucide-react";
 
 type SowWeek = {
   week: number;
@@ -65,7 +54,7 @@ export default function StudentSchemeOfWorkPage({
           setExpandedSchemes(new Set([items[0].id]));
         }
       } catch {
-        // apiFetch toasts errors
+        // apiFetch handles toast feedback
       } finally {
         if (active) setLoading(false);
       }
@@ -75,17 +64,20 @@ export default function StudentSchemeOfWorkPage({
     };
   }, [slug]);
 
-  // Derived unique subjects and terms
-  const subjects = Array.from(
-    new Map(
-      schemes
-        .map((s) => s.subject)
-        .filter(Boolean)
-        .map((sub) => [sub.id, sub.name]),
-    ).entries(),
-  );
+  const subjects = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const s of schemes) {
+      if (s.subject?.id && s.subject?.name) {
+        map.set(s.subject.id, s.subject.name);
+      }
+    }
+    return Array.from(map.entries());
+  }, [schemes]);
 
-  const terms = Array.from(new Set(schemes.map((s) => s.term).filter(Boolean)));
+  const terms = useMemo(
+    () => Array.from(new Set(schemes.map((s) => s.term).filter(Boolean))),
+    [schemes],
+  );
 
   const toggleExpand = (id: string) => {
     setExpandedSchemes((prev) => {
@@ -96,228 +88,265 @@ export default function StudentSchemeOfWorkPage({
     });
   };
 
-  const filteredSchemes = schemes.filter((s) => {
-    if (selectedSubject !== "ALL" && s.subject?.id !== selectedSubject) return false;
-    if (selectedTerm !== "ALL" && s.term !== selectedTerm) return false;
-    if (!search.trim()) return true;
-    const q = search.toLowerCase();
-    const topicMatch = Array.isArray(s.weeks) && s.weeks.some((w) => w?.topic?.toLowerCase().includes(q));
-    return (
-      s.title.toLowerCase().includes(q) ||
-      s.subject?.name?.toLowerCase().includes(q) ||
-      topicMatch
-    );
-  });
+  const filteredSchemes = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return schemes.filter((s) => {
+      if (selectedSubject !== "ALL" && s.subject?.id !== selectedSubject) return false;
+      if (selectedTerm !== "ALL" && s.term !== selectedTerm) return false;
+      if (!q) return true;
+      const topicMatch =
+        Array.isArray(s.weeks) &&
+        s.weeks.some((w) => w?.topic?.toLowerCase().includes(q));
+      return (
+        s.title.toLowerCase().includes(q) ||
+        Boolean(s.subject?.name?.toLowerCase().includes(q)) ||
+        topicMatch
+      );
+    });
+  }, [schemes, selectedSubject, selectedTerm, search]);
 
   return (
-    <div className="space-y-6">
-      {/* Header */}
-      <div className="flex items-center gap-3">
-        <Link
-          href={`/dashboard/school/${slug}`}
-          aria-label="Back to dashboard"
-          className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-slate-200 bg-white hover:bg-slate-50 transition-colors"
-        >
-          <ArrowLeft className="h-4 w-4 text-slate-700" />
-        </Link>
-        <div className="hidden md:block">
-          <h1 className="text-xl font-bold tracking-tight text-slate-950 sm:text-2xl">
-            Scheme of Work
-          </h1>
-          <p className="text-xs sm:text-sm text-slate-500 font-medium mt-0.5">
-            Weekly learning curriculum and objectives for the subjects you offer.
-          </p>
-        </div>
-      </div>
+    <div className="portal-animate-view space-y-5">
+      <PortalHeader
+        title="Scheme of Work"
+        subtitle="Term curriculum & weekly topics"
+        icon="compass"
+        iconBgClass="bg-[#C4B5FD]"
+      />
 
-      {/* Filter and Search Bar */}
+      {/* Search & filter controls */}
       <div className="space-y-3">
         <div className="relative">
-          <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
-          <Input
+          <Search
+            className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#171714]/60"
+            aria-hidden="true"
+          />
+          <input
+            type="search"
             placeholder="Search by topic, keyword, or subject..."
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            className="pl-9 bg-white"
+            aria-label="Search scheme of work"
+            className="min-h-11 w-full rounded-2xl border-[1.5px] border-[#171714] bg-white pl-10 pr-4 text-sm font-medium text-[#171714] placeholder:text-[#171714]/55 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#171714] focus-visible:ring-offset-2"
           />
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          {subjects.length > 0 && (
-            <div className="flex flex-wrap items-center gap-1.5">
-              <span className="text-xs font-bold text-slate-400 uppercase tracking-wider mr-1">
-                Subject:
-              </span>
-              <Button
-                size="sm"
-                variant={selectedSubject === "ALL" ? "default" : "outline"}
-                onClick={() => setSelectedSubject("ALL")}
-                className={selectedSubject === "ALL" ? "bg-blue-600 hover:bg-blue-700" : "bg-white"}
-              >
-                All
-              </Button>
-              {subjects.map(([id, name]) => (
-                <Button
-                  key={id}
-                  size="sm"
-                  variant={selectedSubject === id ? "default" : "outline"}
-                  onClick={() => setSelectedSubject(id)}
-                  className={selectedSubject === id ? "bg-blue-600 hover:bg-blue-700" : "bg-white"}
+        {(subjects.length > 0 || terms.length > 1) && (
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            {subjects.length > 0 && (
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setSelectedSubject("ALL")}
+                  className={`font-display min-h-10 rounded-full border-[1.5px] border-[#171714] px-3.5 text-xs font-bold transition active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#171714] ${
+                    selectedSubject === "ALL"
+                      ? "bg-[#171714] text-white"
+                      : "bg-white text-[#171714] hover:bg-[#C4B5FD]/35"
+                  }`}
                 >
-                  {name}
-                </Button>
-              ))}
-            </div>
-          )}
+                  All subjects
+                </button>
+                {subjects.map(([id, name]) => (
+                  <button
+                    key={id}
+                    type="button"
+                    onClick={() => setSelectedSubject(id)}
+                    className={`font-display min-h-10 rounded-full border-[1.5px] border-[#171714] px-3.5 text-xs font-bold transition active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#171714] ${
+                      selectedSubject === id
+                        ? "bg-[#171714] text-white"
+                        : "bg-white text-[#171714] hover:bg-[#C4B5FD]/35"
+                    }`}
+                  >
+                    {name}
+                  </button>
+                ))}
+              </div>
+            )}
 
-          {terms.length > 1 && (
-            <div className="flex flex-wrap items-center gap-1.5 ml-auto">
-              <span className="text-xs font-bold text-slate-400 uppercase tracking-wider mr-1">
-                Term:
-              </span>
-              <Button
-                size="sm"
-                variant={selectedTerm === "ALL" ? "default" : "outline"}
-                onClick={() => setSelectedTerm("ALL")}
-                className={selectedTerm === "ALL" ? "bg-blue-600 hover:bg-blue-700" : "bg-white"}
-              >
-                All
-              </Button>
-              {terms.map((t) => (
-                <Button
-                  key={t}
-                  size="sm"
-                  variant={selectedTerm === t ? "default" : "outline"}
-                  onClick={() => setSelectedTerm(t)}
-                  className={selectedTerm === t ? "bg-blue-600 hover:bg-blue-700" : "bg-white"}
+            {terms.length > 1 && (
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setSelectedTerm("ALL")}
+                  className={`font-display min-h-10 rounded-full border-[1.5px] border-[#171714] px-3.5 text-xs font-bold transition active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#171714] ${
+                    selectedTerm === "ALL"
+                      ? "bg-[#F5C518] text-[#171714]"
+                      : "bg-white text-[#171714] hover:bg-[#F5C518]/30"
+                  }`}
                 >
-                  {t}
-                </Button>
-              ))}
-            </div>
-          )}
-        </div>
+                  All terms
+                </button>
+                {terms.map((t) => (
+                  <button
+                    key={t}
+                    type="button"
+                    onClick={() => setSelectedTerm(t)}
+                    className={`font-display min-h-10 rounded-full border-[1.5px] border-[#171714] px-3.5 text-xs font-bold transition active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#171714] ${
+                      selectedTerm === t
+                        ? "bg-[#F5C518] text-[#171714]"
+                        : "bg-white text-[#171714] hover:bg-[#F5C518]/30"
+                    }`}
+                  >
+                    {t}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
       </div>
 
       {loading ? (
         <div className="space-y-4">
           {Array.from({ length: 3 }).map((_, i) => (
-            <Skeleton key={i} className="h-40 rounded-2xl" />
+            <div
+              key={i}
+              className="h-36 animate-pulse rounded-[20px] border-[1.5px] border-[#171714]/15 bg-white"
+            />
           ))}
         </div>
       ) : filteredSchemes.length === 0 ? (
-        <Card className="rounded-2xl border border-slate-100 p-8 text-center bg-white">
-          <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-blue-50 text-blue-600 mb-3">
-            <BookText className="h-6 w-6" />
+        <div className="portal-task-card bg-white p-8 text-center">
+          <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-2xl border-[1.5px] border-[#171714] bg-[#C4B5FD] text-[#171714]">
+            <BookText className="h-6 w-6" aria-hidden="true" />
           </div>
-          <h3 className="text-base font-bold text-slate-900">No scheme of work found</h3>
-          <p className="mt-1 text-xs sm:text-sm text-slate-500 max-w-md mx-auto">
+          <h2 className="font-display text-lg font-bold text-[#171714]">
+            No scheme of work found
+          </h2>
+          <p className="mx-auto mt-1 max-w-md text-xs font-medium text-[#171714]/70 sm:text-sm">
             {search || selectedSubject !== "ALL" || selectedTerm !== "ALL"
               ? "No syllabus items match your filters."
               : "Your school has not yet published schemes of work for the subjects in your class."}
           </p>
-        </Card>
+        </div>
       ) : (
         <div className="space-y-4">
           {filteredSchemes.map((scheme) => {
             const isExpanded = expandedSchemes.has(scheme.id);
-            const weeks = Array.isArray(scheme.weeks) ? scheme.weeks : [];
+            const sortedWeeks = Array.isArray(scheme.weeks)
+              ? [...scheme.weeks].sort((a, b) => Number(a.week) - Number(b.week))
+              : [];
 
             return (
-              <Card key={scheme.id} className="rounded-2xl border border-slate-200/80 bg-white shadow-sm overflow-hidden">
-                <CardHeader className="cursor-pointer hover:bg-slate-50/50 transition-colors p-4 sm:p-6" onClick={() => toggleExpand(scheme.id)}>
-                  <div className="flex items-start justify-between gap-3">
-                    <div className="space-y-1 min-w-0 flex-1">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="inline-flex items-center rounded-full bg-blue-50 px-2.5 py-0.5 text-xs font-semibold text-blue-700">
-                          {scheme.subject?.name || "Subject"}
-                        </span>
-                        <Badge variant="outline" className="text-slate-600 font-medium">
-                          {scheme.term}
-                        </Badge>
-                        <Badge variant="outline" className="text-slate-500 font-normal">
-                          {scheme.academicYear}
-                        </Badge>
-                      </div>
-                      <CardTitle className="text-base sm:text-lg font-bold text-slate-900">
-                        {scheme.title}
-                      </CardTitle>
-                      <CardDescription className="text-xs text-slate-500 font-medium">
-                        {weeks.length} week{weeks.length !== 1 ? "s" : ""} scheduled
-                        {scheme.createdBy?.user?.name && ` · Compiled by ${scheme.createdBy.user.name}`}
-                      </CardDescription>
+              <article
+                key={scheme.id}
+                className="portal-task-card overflow-hidden bg-white"
+              >
+                <button
+                  type="button"
+                  aria-expanded={isExpanded}
+                  onClick={() => toggleExpand(scheme.id)}
+                  className="flex w-full items-start justify-between gap-3 p-4 text-left transition hover:bg-[#FAFAF8] sm:p-5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#171714]"
+                >
+                  <div className="min-w-0 flex-1 space-y-1.5">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="font-display inline-flex items-center rounded-full border border-[#171714]/25 bg-[#C4B5FD]/65 px-2.5 py-0.5 text-[11px] font-bold text-[#171714]">
+                        {scheme.subject?.name || "Subject"}
+                      </span>
+                      <span className="font-display inline-flex items-center rounded-full border border-[#171714]/25 bg-[#F5C518]/50 px-2.5 py-0.5 text-[11px] font-bold text-[#171714]">
+                        {scheme.term}
+                      </span>
+                      <span className="inline-flex items-center rounded-full bg-[#FAFAF8] px-2.5 py-0.5 text-[11px] font-semibold text-[#171714]/75 tabular-nums">
+                        {scheme.academicYear}
+                      </span>
                     </div>
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="sm"
-                      aria-label={isExpanded ? "Collapse weeks" : "Expand weeks"}
-                      className="h-9 w-9 p-0 text-slate-400 hover:text-slate-700"
-                    >
-                      {isExpanded ? <ChevronDown className="h-5 w-5" /> : <ChevronRight className="h-5 w-5" />}
-                    </Button>
+
+                    <h2 className="font-display text-base font-bold text-[#171714] sm:text-lg">
+                      {scheme.title}
+                    </h2>
+
+                    <p className="text-xs font-semibold text-[#171714]/65 tabular-nums">
+                      {sortedWeeks.length} week{sortedWeeks.length !== 1 ? "s" : ""} scheduled
+                      {scheme.createdBy?.user?.name &&
+                        ` · Compiled by ${scheme.createdBy.user.name}`}
+                    </p>
                   </div>
-                </CardHeader>
+
+                  <span
+                    aria-hidden="true"
+                    className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border-[1.5px] border-[#171714] bg-[#FAFAF8] text-[#171714]"
+                  >
+                    {isExpanded ? (
+                      <ChevronDown className="h-4 w-4" />
+                    ) : (
+                      <ChevronRight className="h-4 w-4" />
+                    )}
+                  </span>
+                </button>
 
                 {isExpanded && (
-                  <CardContent className="border-t border-slate-100 p-4 sm:p-6 bg-slate-50/30 space-y-3">
-                    {weeks.length === 0 ? (
-                      <p className="text-xs text-slate-400 italic">No weeks entered for this scheme.</p>
+                  <div className="border-t-[1.5px] border-[#171714]/15 bg-[#FAFAF8]">
+                    {sortedWeeks.length === 0 ? (
+                      <p className="p-5 text-xs font-medium text-[#171714]/65">
+                        No weeks entered for this scheme.
+                      </p>
                     ) : (
-                      <div className="space-y-2.5">
-                        {weeks
-                          .sort((a, b) => Number(a.week) - Number(b.week))
-                          .map((week, idx) => (
-                            <div
-                              key={idx}
-                              className="rounded-xl border border-slate-200/70 bg-white p-3.5 space-y-2 shadow-xs"
-                            >
-                              <div className="flex items-start gap-2.5">
-                                <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-blue-50 text-xs font-bold text-blue-700">
-                                  W{week.week}
-                                </span>
-                                <div className="min-w-0 flex-1">
-                                  <h4 className="text-sm font-bold text-slate-900 leading-snug">
-                                    {week.topic || "Topic"}
-                                  </h4>
-                                </div>
-                              </div>
-
-                              {(week.objectives || week.activities || week.resources || week.evaluation) && (
-                                <div className="grid gap-2 pt-2 border-t border-slate-100 text-xs sm:grid-cols-2">
-                                  {week.objectives && (
-                                    <div>
-                                      <span className="font-semibold text-slate-700">Objectives: </span>
-                                      <span className="text-slate-600">{week.objectives}</span>
-                                    </div>
-                                  )}
-                                  {week.activities && (
-                                    <div>
-                                      <span className="font-semibold text-slate-700">Class Activities: </span>
-                                      <span className="text-slate-600">{week.activities}</span>
-                                    </div>
-                                  )}
-                                  {week.resources && (
-                                    <div>
-                                      <span className="font-semibold text-slate-700">Resources / Books: </span>
-                                      <span className="text-slate-600">{week.resources}</span>
-                                    </div>
-                                  )}
-                                  {week.evaluation && (
-                                    <div>
-                                      <span className="font-semibold text-slate-700">Evaluation: </span>
-                                      <span className="text-slate-600">{week.evaluation}</span>
-                                    </div>
-                                  )}
-                                </div>
-                              )}
+                      <ol className="divide-y divide-[#171714]/12">
+                        {sortedWeeks.map((week, idx) => (
+                          <li key={`${scheme.id}-w-${week.week}-${idx}`} className="space-y-2.5 p-4 sm:px-5">
+                            <div className="flex items-start gap-3">
+                              <span className="font-display flex h-8 min-w-10 shrink-0 items-center justify-center rounded-xl border-[1.5px] border-[#171714] bg-[#F5C518] px-2 text-xs font-bold text-[#171714] tabular-nums">
+                                W{week.week}
+                              </span>
+                              <h3 className="font-display pt-1 text-sm font-bold leading-snug text-[#171714] sm:text-base">
+                                {week.topic || "Topic"}
+                              </h3>
                             </div>
-                          ))}
-                      </div>
+
+                            {(week.objectives ||
+                              week.activities ||
+                              week.resources ||
+                              week.evaluation) && (
+                              <div className="grid gap-2.5 pl-0 text-xs sm:grid-cols-2 sm:pl-[52px]">
+                                {week.objectives && (
+                                  <div className="rounded-xl bg-white px-3 py-2">
+                                    <span className="font-display font-bold text-[#171714]">
+                                      Objectives:{" "}
+                                    </span>
+                                    <span className="font-medium text-[#171714]/80">
+                                      {week.objectives}
+                                    </span>
+                                  </div>
+                                )}
+                                {week.activities && (
+                                  <div className="rounded-xl bg-white px-3 py-2">
+                                    <span className="font-display font-bold text-[#171714]">
+                                      Class Activities:{" "}
+                                    </span>
+                                    <span className="font-medium text-[#171714]/80">
+                                      {week.activities}
+                                    </span>
+                                  </div>
+                                )}
+                                {week.resources && (
+                                  <div className="rounded-xl bg-white px-3 py-2">
+                                    <span className="font-display font-bold text-[#171714]">
+                                      Resources / Books:{" "}
+                                    </span>
+                                    <span className="font-medium text-[#171714]/80">
+                                      {week.resources}
+                                    </span>
+                                  </div>
+                                )}
+                                {week.evaluation && (
+                                  <div className="rounded-xl bg-white px-3 py-2">
+                                    <span className="font-display font-bold text-[#171714]">
+                                      Evaluation:{" "}
+                                    </span>
+                                    <span className="font-medium text-[#171714]/80">
+                                      {week.evaluation}
+                                    </span>
+                                  </div>
+                                )}
+                              </div>
+                            )}
+                          </li>
+                        ))}
+                      </ol>
                     )}
-                  </CardContent>
+                  </div>
                 )}
-              </Card>
+              </article>
             );
           })}
         </div>
@@ -325,4 +354,3 @@ export default function StudentSchemeOfWorkPage({
     </div>
   );
 }
-
