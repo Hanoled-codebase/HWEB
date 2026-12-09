@@ -71,11 +71,11 @@ test("admin computes and publishes each result type independently and opens repo
   await nav.getByRole("link", { name: "Results", exact: true }).click();
   await page.getByRole("button", { name: "Open Overview" }).first().click();
   await page.getByRole("button", { name: "Mid-term", exact: true }).filter({ visible: true }).first().click();
-  const openPdf = async (button: string, path: string) => {
+  const openBundle = async () => {
     const [popup, response] = await Promise.all([
       page.waitForEvent("popup"),
-      page.waitForResponse((response) => new URL(response.url()).pathname === path),
-      page.getByRole("button", { name: button, exact: true }).click(),
+      page.waitForResponse((response) => new URL(response.url()).pathname === "/export/greenfield/report-card-bundle/jss1a"),
+      page.getByRole("button", { name: "View Bundle", exact: true }).click(),
     ]);
     expect(response.ok()).toBe(true);
     expect(response.headers()["content-type"]).toBe("application/pdf");
@@ -83,38 +83,41 @@ test("admin computes and publishes each result type independently and opens repo
     await expect(popup).toHaveURL(/^blob:/);
     await popup.close();
   };
-  await openPdf("View Bundle", "/export/greenfield/report-card-bundle/jss1a");
+  await openBundle();
   const printReport = page.getByRole("button", { name: "Print Report", exact: true }).filter({ visible: true }).first();
   await printReport.click();
   await page.setViewportSize({ width: 390, height: 844 });
   const preview = page.getByRole("dialog", { name: /Official Report Sheet Preview/ });
   await expect(preview).toBeVisible();
+  // With an inline PDF viewer the preview is the real A4 PDF, shown fitted to the dialog width.
+  const pdfFrame = preview.getByTitle("Printable A4 report card");
+  await expect(pdfFrame).toBeVisible();
   await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-  // Mobile defaults to Fit-to-screen; switching to 100% enables horizontal scrolling inside the sheet region.
-  await preview.getByRole("button", { name: "100%", exact: true }).click();
-  await expect.poll(() => preview.getByRole("region", { name: "Scrollable report sheet" })
-    .evaluate((region) => region.scrollWidth > region.clientWidth)).toBe(true);
   const endOfTermBtn = preview.getByRole("button", { name: "End-of-term", exact: true });
   const midTermBtn = preview.getByRole("button", { name: "Mid-term", exact: true });
-  await endOfTermBtn.click();
+  const pdfResponseFor = (resultType: string) => page.waitForResponse((response) =>
+    new URL(response.url()).pathname === "/export/greenfield/report-card/stu-ada"
+    && new URL(response.url()).searchParams.get("resultType") === resultType);
+  const [endResponse] = await Promise.all([pdfResponseFor("END_OF_TERM"), endOfTermBtn.click()]);
+  expect(endResponse.ok()).toBe(true);
   await expect(endOfTermBtn).toHaveAttribute("aria-pressed", "true");
-  await midTermBtn.click();
+  const [midResponse] = await Promise.all([pdfResponseFor("MID_TERM"), midTermBtn.click()]);
+  expect(midResponse.ok()).toBe(true);
+  expect(midResponse.headers()["content-type"]).toBe("application/pdf");
   await expect(midTermBtn).toHaveAttribute("aria-pressed", "true");
-  await openPdf("View PDF", "/export/greenfield/report-card/stu-ada");
+  await expect(pdfFrame).toBeVisible();
+  // View and Download reuse the PDF already loaded for the preview.
+  const viewPdf = preview.getByRole("button", { name: "View PDF", exact: true });
+  await expect(viewPdf).toBeEnabled();
+  const [popup] = await Promise.all([page.waitForEvent("popup"), viewPdf.click()]);
+  await expect(popup).toHaveURL(/^blob:/);
+  await popup.close();
   const [download] = await Promise.all([
     page.waitForEvent("download"),
     page.getByRole("button", { name: "Download PDF", exact: true }).click(),
   ]);
   expect(download.suggestedFilename()).toBe("Report_Card_ADA_OBI_First_Term_Mid_Term.pdf");
   await page.setViewportSize({ width: 1366, height: 800 });
-  await page.evaluate(() => {
-    window.print = () => window.dispatchEvent(new Event("test-report-print"));
-    window.addEventListener("test-report-print", () => document.body.setAttribute("data-report-printed", "true"), { once: true });
-  });
-  await page.getByRole("button", { name: "Print Template" }).click();
-  await expect(page.locator("body")).toHaveAttribute("data-report-printed", "true");
-  const printedPdf = await page.pdf({ format: "A4", printBackground: true });
-  expect(printedPdf.toString("latin1").match(/\/Type\s*\/Page\b/g)).toHaveLength(1);
   await page.keyboard.press("Escape");
   await expect(preview).toHaveCount(0);
   await expect(printReport).toBeFocused();
@@ -124,6 +127,26 @@ test("admin computes and publishes each result type independently and opens repo
     .toEqual(["MID_TERM", "END_OF_TERM"]);
   expect([...browser.errors]).toEqual([]);
   expect([...browser.failedRequests]).toEqual([]);
+});
+
+test("report preview falls back to the printable sheet when the browser has no PDF viewer", async ({ page }) => {
+  const browser = monitorBrowser(page);
+  await page.addInitScript(() => Object.defineProperty(navigator, "pdfViewerEnabled", { get: () => false }));
+  await enterAdminDashboard(page);
+  await page.goto(`${schoolPath}/results`);
+  await page.getByRole("button", { name: "Open Overview" }).first().click();
+  await page.getByRole("button", { name: "Print Report", exact: true }).filter({ visible: true }).first().click();
+  const preview = page.getByRole("dialog", { name: /Official Report Sheet Preview/ });
+  await expect(preview).toBeVisible();
+  await expect(preview.getByTitle("Printable A4 report card")).toHaveCount(0);
+  await page.evaluate(() => {
+    window.print = () => document.body.setAttribute("data-report-printed", "true");
+  });
+  await page.getByRole("button", { name: "Print Template" }).click();
+  await expect(page.locator("body")).toHaveAttribute("data-report-printed", "true");
+  const printedPdf = await page.pdf({ format: "A4", printBackground: true });
+  expect(printedPdf.toString("latin1").match(/\/Type\s*\/Page\b/g)).toHaveLength(1);
+  expect([...browser.errors]).toEqual([]);
 });
 
 test("class ratings stay locked after a class load fails", async ({ page }) => {
