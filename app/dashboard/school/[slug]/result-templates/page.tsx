@@ -22,8 +22,9 @@ import { Badge } from "@/components/ui/badge";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
-  Loader2, Plus, Pencil, Trash2, Copy, Lock, ClipboardList, Calculator, Eye, FileDown, FileSpreadsheet, CheckCircle2, AlertCircle, ShieldCheck, Settings2, Upload, Save,
+  Loader2, Plus, Pencil, Trash2, Copy, Lock, ClipboardList, Calculator, Eye, FileDown, FileSpreadsheet, CheckCircle2, AlertCircle, ShieldCheck, Settings2, Upload, Save, PenLine,
 } from "lucide-react";
+import SignaturePad from "@/components/results/SignaturePad";
 import { cn } from "@/lib/utils";
 import {
   ASSESSMENT_KINDS,
@@ -200,6 +201,7 @@ export default function ResultTemplatesPage() {
   const [resultSettings, setResultSettings] = useState<ResultSettings | null>(null);
   const [savingSettings, setSavingSettings] = useState(false);
   const [uploadingSignature, setUploadingSignature] = useState(false);
+  const [signaturePadOpen, setSignaturePadOpen] = useState(false);
   const [commentResult, setCommentResult] = useState<TermResult | null>(null);
   const [customComment, setCustomComment] = useState("");
   const [savingComment, setSavingComment] = useState(false);
@@ -687,11 +689,11 @@ export default function ResultTemplatesPage() {
     }
   }
 
-  async function uploadSignature(file: File | undefined) {
-    if (!file || !resultSettings) return;
+  async function uploadSignature(file: File | undefined): Promise<boolean> {
+    if (!file || !resultSettings) return false;
     if (!file.type.startsWith("image/") || file.size > 5 * 1024 * 1024) {
       toast.error("Choose a PNG, JPG, or WebP image below 5 MB");
-      return;
+      return false;
     }
     setUploadingSignature(true);
     try {
@@ -699,8 +701,10 @@ export default function ResultTemplatesPage() {
       body.append("file", file);
       const uploaded = await apiFetch<{ url: string }>("/upload/image", { method: "POST", body });
       await persistResultSettings({ ...resultSettings, ceoSignatureUrl: uploaded.url });
+      return true;
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Failed to upload signature");
+      return false;
     } finally {
       setUploadingSignature(false);
     }
@@ -2102,6 +2106,10 @@ export default function ResultTemplatesPage() {
                           Upload signature
                           <input type="file" accept="image/png,image/jpeg,image/webp" className="sr-only" disabled={uploadingSignature} onChange={(event) => void uploadSignature(event.target.files?.[0])} />
                         </label>
+                        <Button type="button" variant="outline" className="min-h-11" onClick={() => setSignaturePadOpen(true)}>
+                          <PenLine className="mr-2 h-4 w-4" aria-hidden="true" />
+                          Draw signature
+                        </Button>
                         {resultSettings.ceoSignatureUrl && (
                           <Button type="button" variant="outline" onClick={() => void persistResultSettings({ ...resultSettings, ceoSignatureUrl: null })}>Remove</Button>
                         )}
@@ -2109,6 +2117,12 @@ export default function ResultTemplatesPage() {
                     )}
                   </CardContent>
                 </Card>
+                <SignaturePad
+                  open={signaturePadOpen}
+                  saving={uploadingSignature}
+                  onOpenChange={setSignaturePadOpen}
+                  onSave={uploadSignature}
+                />
 
                 <Card className="rounded-2xl border-slate-200">
                   <CardHeader>

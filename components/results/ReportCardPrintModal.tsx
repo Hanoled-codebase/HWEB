@@ -9,7 +9,7 @@ import {
   LEADERSHIP_SKILLS,
   scoreToAffectiveLetter,
 } from "@/lib/leadership-skills";
-import { downloadReportCardPdf, openReportCardPdf } from "@/lib/report-card-download";
+import { downloadReportCardPdf, openReportCardPdf, fetchReportCardPdfBlob, reportCardFileName } from "@/lib/report-card-download";
 import { resolveFullAssessmentLabel } from "@/lib/result-presets";
 
 export interface ReportCardStudent {
@@ -281,7 +281,7 @@ export default function ReportCardPrintModal({
           },
           showErrorToast: false,
         },
-      ),
+      ).catch(() => [] as ResultTemplate[]),
     ])
       .then(([settingsResponse, templateResponse]) => {
         if (cancelled) return;
@@ -390,37 +390,63 @@ export default function ReportCardPrintModal({
     };
   }, [academicYear, orgSlug, pdfResultType, student?.id, term]);
 
-  const [printScale, setPrintScale] = useState(1);
-
-  const syncPrintScale = React.useCallback(() => {
-    const el = printRef.current;
-    if (!el) return;
-    // Measure natural unscaled sheet dimensions (offsetWidth/scrollHeight)
-    const naturalWidth = el.offsetWidth || 760;
-    const naturalHeight = el.scrollHeight || 1000;
-    // Account for compact @media print spacing (~14% shorter than screen layout)
-    const estimatedPrintHeight = Math.round(naturalHeight * 0.88);
-    setPrintScale(computeA4PrintScale(naturalWidth, estimatedPrintHeight));
-  }, []);
-
+  // Reuse the authenticated PDF for all three actions. Keep the HTML sheet
+  // available for drafts and browsers without an inline PDF viewer.
+  const pdfFrame = useRef<HTMLIFrameElement>(null);
+  const key = JSON.stringify([orgSlug, student.id, term, academicYear, pdfResultType]);
+  const [preview, setPreview] = useState<{ key: string; url: string | null } | null>(null);
+  const [loadedFrame, setLoadedFrame] = useState<string | null>(null);
+  const canPreview = typeof navigator !== "undefined" && navigator.pdfViewerEnabled;
+  const preparingPdf = Boolean(canPreview && term && academicYear && preview?.key !== key);
+  const pdfUrl = preview?.key === key && !isLoadingResults ? preview.url : null;
   useEffect(() => {
-    const raf = requestAnimationFrame(syncPrintScale);
-    const onBeforePrint = () => syncPrintScale();
-    window.addEventListener("beforeprint", onBeforePrint);
-    return () => {
-      cancelAnimationFrame(raf);
-      window.removeEventListener("beforeprint", onBeforePrint);
-    };
-  }, [syncPrintScale, results.length, affectiveCategories.length, pdfResultType]);
-
-  const handlePrint = () => {
-    syncPrintScale();
-    requestAnimationFrame(() => {
-      window.print();
+    if (!canPreview || isLoadingResults || !term || !academicYear) return;
+    let cancelled = false;
+    let url: string | undefined;
+    void fetchReportCardPdfBlob({
+      orgSlug, studentId: student.id, studentName: "", term, academicYear, resultType: pdfResultType,
+    }).then(blob => {
+      if (cancelled) return;
+      if (!blob || blob.type.split(";")[0] !== "application/pdf") {
+        setPreview({ key, url: null });
+        return;
+      }
+      url = URL.createObjectURL(blob);
+      setPreview({ key, url });
     });
+    return () => {
+      cancelled = true;
+      if (url) URL.revokeObjectURL(url);
+      setPreview(null);
+    };
+  }, [canPreview, key, orgSlug, student.id, term, academicYear, pdfResultType, isLoadingResults]);
+
+  const handlePrint = async () => {
+    if (pdfUrl && pdfFrame.current?.contentWindow) {
+      try {
+        pdfFrame.current.contentWindow.print();
+      } catch {
+        window.open(pdfUrl, "_blank", "noopener");
+      }
+      return;
+    }
+    await document.fonts.ready;
+    await Promise.allSettled(Array.from(printRef.current?.querySelectorAll("img") ?? [], img => img.decode()));
+    window.print();
   };
 
   const handlePdf = async (action: "view" | "download") => {
+    if (pdfUrl) {
+      const link = document.createElement("a");
+      link.href = pdfUrl;
+      if (action === "download") link.download = reportCardFileName(studentFullName, term, pdfResultType);
+      else {
+        link.target = "_blank";
+        link.rel = "noopener";
+      }
+      link.click();
+      return;
+    }
     setPdfAction(action);
     const options = {
       orgSlug,
@@ -433,8 +459,8 @@ export default function ReportCardPrintModal({
     try {
       if (action === "view") {
         await openReportCardPdf(options);
-      } else if (!(await downloadReportCardPdf(options))) {
-        window.print();
+      } else {
+        await downloadReportCardPdf(options);
       }
     } finally {
       setPdfAction(null);
@@ -679,9 +705,8 @@ export default function ReportCardPrintModal({
             background: #ffffff !important;
             color: var(--color-neutral-950) !important;
             width: 200mm !important;
-            height: 287mm !important;
-            max-height: 287mm !important;
-            overflow: hidden !important;
+            max-height: none !important;
+            overflow: visible !important;
             -webkit-print-color-adjust: exact !important;
             print-color-adjust: exact !important;
           }
@@ -710,7 +735,7 @@ export default function ReportCardPrintModal({
             padding: 0 !important;
             margin: 0 !important;
             display: block !important;
-            overflow: hidden !important;
+            overflow: visible !important;
             z-index: 999999 !important;
           }
 
@@ -743,12 +768,11 @@ export default function ReportCardPrintModal({
 
           #report-sheet-print-container {
             position: static !important;
-            display: block !important;
             width: 200mm !important;
             max-width: 200mm !important;
             min-width: 0 !important;
-            max-height: 287mm !important;
-            overflow: hidden !important;
+            max-height: none !important;
+            overflow: visible !important;
             margin: 0 auto !important;
             padding: 3mm !important;
             background: #ffffff !important;
@@ -756,10 +780,20 @@ export default function ReportCardPrintModal({
             border: 1.5px solid #000000 !important;
             font-size: 10px !important;
             line-height: 1.15 !important;
-            zoom: var(--report-print-scale, 1);
-            break-inside: avoid !important;
-            page-break-inside: avoid !important;
-            page-break-after: avoid !important;
+            min-height: 285mm;
+            display: flex !important;
+            flex-direction: column;
+          }
+
+          .report-card-modal-wrapper {
+            overflow: visible !important;
+            border-radius: 0 !important;
+          }
+
+          #report-sheet-print-container > :last-child {
+            margin-top: auto;
+            break-inside: avoid;
+            overflow-wrap: anywhere;
           }
 
           #report-sheet-print-container img {
@@ -897,7 +931,7 @@ export default function ReportCardPrintModal({
               <Button
                 type="button"
                 onClick={handlePrint}
-                disabled={isLoadingResults}
+                disabled={isLoadingResults || preparingPdf || Boolean(pdfUrl && loadedFrame !== pdfUrl)}
                 variant="outline"
                 size="sm"
                 className="hidden gap-1.5 rounded-xl border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50 motion-reduce:transition-none motion-reduce:active:scale-100 sm:inline-flex"
@@ -909,7 +943,7 @@ export default function ReportCardPrintModal({
               <Button
                 type="button"
                 onClick={() => void handlePdf("view")}
-                disabled={pdfAction !== null || isLoadingResults}
+                disabled={pdfAction !== null || isLoadingResults || preparingPdf}
                 variant="outline"
                 size="sm"
                 className="gap-1.5 rounded-xl border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50 motion-reduce:transition-none motion-reduce:active:scale-100"
@@ -921,7 +955,7 @@ export default function ReportCardPrintModal({
               <Button
                 type="button"
                 onClick={() => void handlePdf("download")}
-                disabled={pdfAction !== null || isLoadingResults}
+                disabled={pdfAction !== null || isLoadingResults || preparingPdf}
                 size="sm"
                 className="gap-1.5 rounded-xl bg-[var(--primary)] px-3 text-xs font-semibold text-[var(--primary-foreground)] hover:bg-[var(--primary-hover)] motion-reduce:transition-none motion-reduce:active:scale-100"
               >
@@ -933,6 +967,7 @@ export default function ReportCardPrintModal({
             <div
               role="group"
               aria-label="Preview zoom"
+              style={pdfUrl ? { display: "none" } : undefined}
               className="flex items-center rounded-xl border border-slate-200 bg-slate-100 p-0.5 sm:hidden"
             >
               <button
@@ -957,8 +992,20 @@ export default function ReportCardPrintModal({
           </div>
         </div>
 
+        {preparingPdf && <p role="status" className="no-print px-4 py-2 text-sm font-medium text-slate-600">Preparing A4 report…</p>}
+        {pdfUrl && (
+          <iframe
+            key={pdfUrl}
+            ref={pdfFrame}
+            onLoad={() => setLoadedFrame(pdfUrl)}
+            title="Printable A4 report card"
+            src={pdfUrl + "#view=FitH"}
+            className="no-print h-[74dvh] w-full border-0"
+          />
+        )}
         {/* Scrollable Preview Canvas with Responsive Mobile Fit */}
         <div
+          style={pdfUrl ? { display: "none" } : undefined}
           ref={scrollAreaRef}
           role="region"
           aria-label="Scrollable report sheet"
@@ -999,7 +1046,6 @@ export default function ReportCardPrintModal({
           <div
             id="report-sheet-print-container"
             ref={printRef}
-            style={{ "--report-print-scale": printScale } as React.CSSProperties}
             className="mx-auto min-w-[760px] max-w-[820px] bg-white p-4 sm:p-6 rounded-none shadow-xl border-2 border-black text-black font-sans text-xs leading-tight"
           >
             {/* ── ROW 1 & 2: School Logo & Branding ── */}
