@@ -148,6 +148,12 @@ let state;
 function reset() {
   state = {
     requests: [],
+    uploads: new Map(),
+    resultSettings: {
+      ceoSignatureUrl: null,
+      ceoCommentRules: [],
+      affectiveCategories: [{ id: "confidence", label: "Confidence", active: true, position: 0 }],
+    },
     tokens: new Map(),
     submitted: null,
     gradebook: null,
@@ -1029,11 +1035,22 @@ const ROUTES = {
     }],
     ["GET", /^\/spreadsheets\/greenfield\/notifications$/, () => [200, []]],
     ["GET", /^\/affective\/greenfield\/affective$/, () => [200, []]],
-    ["GET", /^\/result-settings\/greenfield$/, () => [200, { success: true, data: {
-      ceoSignatureUrl: null,
-      ceoCommentRules: [],
-      affectiveCategories: [{ id: "confidence", label: "Confidence", active: true, position: 0 }],
-    } }]],
+    ["GET", /^\/result-settings\/greenfield$/, () => [200, { success: true, data: state.resultSettings }]],
+    ["PUT", /^\/result-settings\/greenfield$/, (_req, _match, body, user) => {
+      if (user?.memberRole !== "admin") return [403, { error: "Admin required" }];
+      state.resultSettings = { ...state.resultSettings, ...body };
+      return [200, { success: true, data: state.resultSettings }];
+    }],
+    // Keeps the PNG that was sent, so tests can show it back and check what was uploaded.
+    ["POST", /^\/upload\/image$/, (_req, _match, _body, user, rawBuffer) => {
+      if (!user) return [401, { error: "Sign in required" }];
+      const start = rawBuffer.indexOf(Buffer.from([0x89, 0x50, 0x4e, 0x47]));
+      const end = rawBuffer.indexOf(Buffer.from("IEND"));
+      if (start < 0 || end < 0) return [400, { error: "Expected a PNG" }];
+      const id = `signature-${state.uploads.size + 1}.png`;
+      state.uploads.set(id, rawBuffer.subarray(start, end + 8));
+      return [200, { url: `http://127.0.0.1:${PORTS.hsms}/__uploads/${id}`, public_id: id }];
+    }],
     ["GET", /^\/result-settings\/greenfield\/comment-override$/, () => [200, { success: true, data: null }]],
     ["GET", /^\/result-templates\/periods\/greenfield$/, () => [200, { success: true, data: [RESULTS_PERIOD] }]],
     ["GET", /^\/result-templates\/templates\/greenfield$/, () => [200, state.templates]],
@@ -1273,10 +1290,19 @@ function serve(backend) {
       });
       return res.end();
     }
-    let raw = "";
-    req.on("data", (chunk) => { raw += chunk; });
+    const chunks = [];
+    req.on("data", (chunk) => { chunks.push(chunk); });
     req.on("end", () => {
+      const rawBuffer = Buffer.concat(chunks);
+      const isMultipart = String(req.headers["content-type"] || "").startsWith("multipart/");
+      const raw = isMultipart ? "" : rawBuffer.toString("utf8");
       const url = new URL(req.url, "http://localhost");
+      const uploaded = url.pathname.match(/^\/__uploads\/([\w.-]+)$/);
+      if (uploaded && req.method === "GET") {
+        const image = state.uploads.get(uploaded[1]);
+        res.writeHead(image ? 200 : 404, { "content-type": "image/png", "access-control-allow-origin": "*", "cross-origin-resource-policy": "cross-origin" });
+        return res.end(image);
+      }
       if (url.pathname === "/__reset" && req.method === "POST") {
         reset();
         Object.values(USERS).forEach((u) => { delete u.changed; });
@@ -1293,7 +1319,7 @@ function serve(backend) {
         console.warn(`[mock-api] ${backend} has no answer for ${req.method} ${url.pathname}`);
         return send(res, origin, 404, { error: `No mock for ${req.method} ${url.pathname}` });
       }
-      const [status, payload] = route[2](req, url.pathname.match(route[1]), body, userFor(req));
+      const [status, payload] = route[2](req, url.pathname.match(route[1]), body, userFor(req), rawBuffer);
       console.log(`[mock] ${backend} ${req.method} ${url.pathname} -> ${status}${userFor(req) ? " auth" : " ANON"}`);
       return send(res, origin, status, payload);
     });
