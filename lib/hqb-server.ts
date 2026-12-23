@@ -755,21 +755,105 @@ function loadFromLocalHqbDisk(
  * Fetches live questions from HQB (remote Vercel HQB -> local HQB/parsed -> curated fallback).
  * Returns internal records ONLY for server-side signing; callers MUST strip answer keys before HTTP response.
  */
+export interface HqbQuestionSetResult {
+  source: HqbSourceTag;
+  records: InternalQuestionRecord[];
+  yearNotAvailable?: boolean;
+  availableYears?: number[];
+}
+
 export async function fetchHqbQuestionSet(params: {
   subject: string;
   board?: string;
+  year?: number;
   count: number;
   skipRemote?: boolean;
-}): Promise<{ source: HqbSourceTag; records: InternalQuestionRecord[] }> {
-  const { subject, board, count, skipRemote = false } = params;
+  excludeDiagrams?: boolean;
+}): Promise<HqbQuestionSetResult> {
+  const {
+    subject,
+    board,
+    year,
+    count,
+    skipRemote = false,
+    excludeDiagrams = true,
+  } = params;
   const slugs = SUBJECT_TO_HQB_SLUGS[subject.toLowerCase()] ?? [
     subject.toLowerCase(),
   ];
 
+  // Year-specific path: never silently substitute another year or curated fallback.
+  if (typeof year === "number" && Number.isInteger(year)) {
+    const collectYears = (rows: RawHqbQuestion[]): number[] => {
+      const years = new Set<number>();
+      for (let i = 0; i < rows.length; i++) {
+        const y = Number(rows[i]?.year);
+        if (Number.isInteger(y) && y >= 1980 && y <= 2030) years.add(y);
+      }
+      return Array.from(years).sort((a, b) => b - a);
+    };
+
+    const normalizeForYear = (rows: RawHqbQuestion[]): InternalQuestionRecord[] => {
+      const out: InternalQuestionRecord[] = [];
+      for (let i = 0; i < rows.length; i++) {
+        const r = rows[i];
+        if (Number(r?.year) !== year) continue;
+        if (board && r?.exam && String(r.exam).toUpperCase() !== board.toUpperCase()) continue;
+        // Include diagram questions ONLY when they have a valid https:// diagram_url
+        const allowDiagram = !excludeDiagrams && Boolean(r?.diagram_url && String(r.diagram_url).startsWith("https://"));
+        const item = normalizeRawHqbQuestion(r, subject, i, !allowDiagram);
+        if (item) out.push(item);
+      }
+      return out;
+    };
+
+    if (!skipRemote && process.env.VITEST !== "true") {
+      try {
+        const limitPerSlug = Math.max(50, count * 3);
+        const settled = await Promise.allSettled(
+          slugs.map((slug) => fetchFromRemoteHqb(slug, board, limitPerSlug)),
+        );
+        const remoteRaw: RawHqbQuestion[] = [];
+        for (let i = 0; i < settled.length; i++) {
+          const res = settled[i];
+          if (res.status === "fulfilled") {
+            for (let j = 0; j < res.value.length; j++) remoteRaw.push(res.value[j]);
+          }
+        }
+        if (remoteRaw.length > 0) {
+          const exact = deduplicateAndPick(normalizeForYear(remoteRaw), count);
+          if (exact.length > 0) {
+            return { source: "hqb", records: exact };
+          }
+          return {
+            source: "hqb",
+            records: [],
+            yearNotAvailable: true,
+            availableYears: collectYears(remoteRaw),
+          };
+        }
+      } catch {
+        // Fall through to local HQB
+      }
+    }
+
+    const localRaw = loadFromLocalHqbDisk(slugs, board);
+    const exactLocal = deduplicateAndPick(normalizeForYear(localRaw), count);
+    if (exactLocal.length > 0) {
+      return { source: "local-hqb", records: exactLocal };
+    }
+    return {
+      source: "local-hqb",
+      records: [],
+      yearNotAvailable: true,
+      availableYears: collectYears(localRaw),
+    };
+  }
+
   // 1. Live remote HQB (parallel slug fetches with a single bounded timeout — Rule 8)
   if (!skipRemote && process.env.VITEST !== "true") {
     try {
-      const limitPerSlug = Math.max(25, count * 5);
+      const limitPerSlug = Math.max(40, count * 4);
       const settled = await Promise.allSettled(
         slugs.map((slug) => fetchFromRemoteHqb(slug, board, limitPerSlug))
       );
@@ -799,7 +883,7 @@ export async function fetchHqbQuestionSet(params: {
 
       const normalized: InternalQuestionRecord[] = [];
       for (let i = 0; i < remoteRaw.length; i++) {
-        const item = normalizeRawHqbQuestion(remoteRaw[i], subject, i);
+        const item = normalizeRawHqbQuestion(remoteRaw[i], subject, i, excludeDiagrams);
         if (item) normalized.push(item);
       }
 
@@ -817,11 +901,11 @@ export async function fetchHqbQuestionSet(params: {
     const localRaw = loadFromLocalHqbDisk(slugs, board);
     const normalized: InternalQuestionRecord[] = [];
     for (let i = 0; i < localRaw.length; i++) {
-      const item = normalizeRawHqbQuestion(localRaw[i], subject, i);
+      const item = normalizeRawHqbQuestion(localRaw[i], subject, i, excludeDiagrams);
       if (item) normalized.push(item);
     }
     const picked = deduplicateAndPick(normalized, count);
-    if (picked.length >= count) {
+    if (picked.length >= Math.min(count, 10) || picked.length > 0) {
       return { source: "local-hqb", records: picked };
     }
   } catch {
