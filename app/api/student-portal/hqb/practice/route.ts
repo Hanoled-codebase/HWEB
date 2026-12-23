@@ -13,7 +13,8 @@ const PracticeRequestSchema = z
   .object({
     board: z.enum(["WAEC", "NECO", "JAMB"]),
     subject: z.string().trim().min(2).max(60),
-    count: z.number().int().min(1).max(10).optional().default(4),
+    count: z.number().int().min(1).max(30).optional().default(10),
+    year: z.number().int().min(1980).max(new Date().getUTCFullYear()).optional(),
   })
   .strict();
 
@@ -43,12 +44,31 @@ export async function POST(request: Request) {
     );
   }
 
-  const { board, subject, count } = parsed.data;
-  const { source, records } = await fetchHqbQuestionSet({
-    board,
-    subject,
-    count,
-  });
+  const { board, subject, count, year } = parsed.data;
+  const { source, records, yearNotAvailable, availableYears } =
+    await fetchHqbQuestionSet({
+      board,
+      subject,
+      year,
+      count,
+      excludeDiagrams: true,
+    });
+
+  if (yearNotAvailable || records.length === 0) {
+    return NextResponse.json(
+      {
+        error: year
+          ? `No ${board} ${subject} questions are available for ${year}.`
+          : `No ${board} ${subject} questions are available right now.`,
+        code: year ? "YEAR_NOT_AVAILABLE" : "NO_QUESTIONS_AVAILABLE",
+        availableYears: availableYears ?? [],
+      },
+      {
+        status: 404,
+        headers: { "Cache-Control": "no-store", ...rl.headers },
+      }
+    );
+  }
 
   const { sessionToken, questions } = buildSignedPracticeSession(records);
 

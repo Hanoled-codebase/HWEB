@@ -406,6 +406,7 @@ export interface CbtAttemptResult {
   avgSpeed: string;
   elapsedSeconds: number;
   timedOut: boolean;
+  disqualified?: boolean;
   submittedAt: string;
 }
 

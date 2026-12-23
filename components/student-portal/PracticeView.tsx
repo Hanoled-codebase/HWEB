@@ -32,6 +32,7 @@ import { PortalIcon } from "./PortalIcon";
 import { useStudentPortal } from "./StudentPortalProvider";
 
 const BOARDS: readonly ExamBoard[] = ["WAEC", "NECO", "JAMB"];
+const PRACTICE_COUNTS: readonly (10 | 20 | 30)[] = [10, 20, 30];
 
 const PERIOD_OPTIONS: ReadonlyArray<{
   key: TrackRecordPeriodKey;
@@ -72,6 +73,7 @@ export function PracticeView() {
     Record<string, HqbSubjectOption[]>
   >({});
   const [selectedSubject, setSelectedSubject] = useState<string>("Mathematics");
+  const [selectedCount, setSelectedCount] = useState<10 | 20 | 30>(10);
 
   // Interactive Track Record period dropdown
   const [selectedPeriod, setSelectedPeriod] = useState<TrackRecordPeriodKey>("weekly");
@@ -344,6 +346,7 @@ export function PracticeView() {
                         board: selectedBoard,
                         subject: activeSubject,
                         topicName: tp.name,
+                        count: selectedCount,
                       })
                     }
                     className="flex min-h-12 w-full items-center justify-between rounded-2xl border border-black/10 bg-[#FAFAF8] p-3 text-left transition hover:border-[#171714]/40 active:scale-[0.98]"
@@ -374,12 +377,44 @@ export function PracticeView() {
                 ))}
               </div>
 
+              <div className="rounded-2xl border border-black/10 bg-[#FAFAF8] p-3">
+                <div className="mb-2 flex items-center justify-between">
+                  <span className="font-display text-xs font-bold uppercase tracking-wider text-[#171714]/70">
+                    Session length
+                  </span>
+                  <span className="text-[11px] font-semibold text-[#171714]/60">
+                    Real HQB bank
+                  </span>
+                </div>
+                <div className="grid grid-cols-3 gap-2" role="group" aria-label="Practice question count">
+                  {PRACTICE_COUNTS.map((cnt) => {
+                    const active = selectedCount === cnt;
+                    return (
+                      <button
+                        key={cnt}
+                        type="button"
+                        aria-pressed={active}
+                        onClick={() => setSelectedCount(cnt)}
+                        className={`font-display min-h-11 rounded-xl border-[1.5px] text-xs font-bold transition active:scale-95 ${
+                          active
+                            ? "border-[#171714] bg-[#F5C518] text-[#171714]"
+                            : "border-black/15 bg-white text-[#171714]/80 hover:border-[#171714]/50"
+                        }`}
+                      >
+                        {cnt} Questions
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
               <button
                 type="button"
                 onClick={() =>
                   setActivePracticeLaunch({
                     board: selectedBoard,
                     subject: activeSubject,
+                    count: selectedCount,
                   })
                 }
                 className="font-display flex min-h-12 w-full items-center justify-center gap-2 rounded-full bg-[#171714] py-3.5 text-sm font-bold text-white transition active:scale-95"
@@ -388,7 +423,7 @@ export function PracticeView() {
                   className="h-4 w-4 fill-[#F5C518] text-[#F5C518]"
                   aria-hidden="true"
                 />
-                <span>Start {selectedBoard} {activeSubject} Practice</span>
+                <span>Start {selectedCount}-Question {selectedBoard} {activeSubject} Practice</span>
               </button>
             </div>
           </div>

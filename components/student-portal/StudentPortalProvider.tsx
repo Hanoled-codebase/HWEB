@@ -67,6 +67,8 @@ export interface PracticeLaunchConfig {
   board: ExamBoard;
   subject: PracticeSubject;
   topicName?: string;
+  count?: 10 | 20 | 30;
+  year?: number;
 }
 
 interface PushNotificationInput {

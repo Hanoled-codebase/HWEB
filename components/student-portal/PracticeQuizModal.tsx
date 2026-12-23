@@ -51,6 +51,7 @@ export function PracticeQuizModal() {
   const [finished, setFinished] = useState(false);
   const [reloadNonce, setReloadNonce] = useState(0);
   const [startedAtMs, setStartedAtMs] = useState<number>(() => Date.now());
+  const [diagramFailedIds, setDiagramFailedIds] = useState<Set<string>>(() => new Set());
 
   useEscapeKey(Boolean(activePracticeLaunch), () => setActivePracticeLaunch(null));
 
@@ -73,6 +74,7 @@ export function PracticeQuizModal() {
       setSelectedIndex(null);
       setVerified(null);
       setFinished(false);
+      setDiagramFailedIds(new Set());
 
       try {
         const res = await fetch("/api/student-portal/hqb/practice", {
@@ -81,12 +83,24 @@ export function PracticeQuizModal() {
           body: JSON.stringify({
             board: activePracticeLaunch.board,
             subject: activePracticeLaunch.subject,
-            count: 4,
+            count: activePracticeLaunch.count ?? 10,
+            ...(activePracticeLaunch.year ? { year: activePracticeLaunch.year } : {}),
           }),
           signal: controller.signal,
         });
         if (!res.ok) {
-          throw new Error("Could not load HQB practice questions.");
+          const payload = (await res.json().catch(() => null)) as {
+            error?: string;
+            code?: string;
+            availableYears?: number[];
+          } | null;
+          if (res.status === 404 && payload?.code === "YEAR_NOT_AVAILABLE") {
+            const years = Array.isArray(payload.availableYears) && payload.availableYears.length > 0
+              ? ` Available years: ${payload.availableYears.slice(0, 8).join(", ")}.`
+              : "";
+            throw new Error((payload.error || "Selected year is not available.") + years);
+          }
+          throw new Error(payload?.error || "Could not load HQB practice questions.");
         }
         const data = (await res.json()) as PracticeApiResponse;
         if (!Array.isArray(data.questions) || data.questions.length === 0) {
@@ -365,17 +379,27 @@ export function PracticeQuizModal() {
               <p className="font-display text-sm font-bold leading-snug text-[#171714]">
                 {currentQuestion.prompt}
               </p>
-              {currentQuestion.diagramUrl && (
+              {currentQuestion.diagramUrl && !diagramFailedIds.has(currentQuestion.id) && (
                 /* eslint-disable-next-line @next/next/no-img-element */
                 <img
                   src={currentQuestion.diagramUrl}
                   alt={`Diagram for question ${index + 1}`}
                   loading="eager"
-                  onError={(e) => {
-                    e.currentTarget.style.display = "none";
+                  onError={() => {
+                    setDiagramFailedIds((prev) => {
+                      const next = new Set(prev);
+                      next.add(currentQuestion.id);
+                      return next;
+                    });
                   }}
-                  className="mt-3 max-h-52 w-full rounded-xl border border-black/10 bg-white object-contain p-1.5"
+                  className="mt-3 max-h-56 w-full rounded-xl border border-black/10 bg-white object-contain p-1.5"
                 />
+              )}
+              {currentQuestion.diagramUrl && diagramFailedIds.has(currentQuestion.id) && (
+                <div className="mt-3 flex items-center gap-2 rounded-xl border border-[#171714]/20 bg-[#FEF3C7] px-3 py-2 text-xs font-semibold text-[#171714]">
+                  <AlertCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
+                  <span>Diagram could not load right now. You can continue or retry this session.</span>
+                </div>
               )}
             </div>
 

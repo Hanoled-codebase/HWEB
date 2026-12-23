@@ -1430,6 +1430,7 @@ function mapRankedResult(challengeId: string, result: BackendRoundResult): CbtAt
     avgSpeed: result.avgSpeed,
     elapsedSeconds: result.elapsedSeconds,
     timedOut: result.timedOut,
+    disqualified: Boolean((result as BackendRoundResult & { disqualified?: boolean }).disqualified),
     submittedAt: result.submittedAt,
   };
 }
@@ -1533,6 +1534,34 @@ export async function submitRankedChallenge(
   invalidatePortalBootstrapCache(slug);
   const challenge = mapRawChallengeToCbt(res.challenge);
   return { ...res, challenge, result: mapRankedResult(challenge.id, res.result) };
+}
+
+export async function forfeitRankedChallenge(
+  slug: string,
+  room: RankedRoomRef,
+  sessionToken: string,
+): Promise<RankedChallengeResult & { disqualified: boolean }> {
+  const res = await apiFetch<{
+    disqualified: boolean;
+    result: BackendRoundResult & { disqualified?: boolean };
+    xpEarned: number;
+    profile: RankedChallengeResult["profile"];
+    challenge: RawBootstrapChallenge;
+  }>(challengePath(slug, room) + "/forfeit", {
+    method: "POST",
+    body: JSON.stringify({ sessionToken }),
+    showErrorToast: false,
+    signal: AbortSignal.timeout(12_000),
+  });
+  invalidatePortalBootstrapCache(slug);
+  const challenge = mapRawChallengeToCbt(res.challenge);
+  return {
+    disqualified: Boolean(res.disqualified),
+    xpEarned: res.xpEarned,
+    profile: res.profile,
+    challenge,
+    result: mapRankedResult(challenge.id, res.result),
+  };
 }
 
 export async function persistNotificationPatch(
