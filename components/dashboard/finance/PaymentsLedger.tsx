@@ -16,6 +16,7 @@ type LedgerEntry = {
   id: string;
   reference: string;
   amount: string | number;
+  principalReversed?: string | number;
   channel: string;
   status: "SUCCESS" | "PENDING" | "FAILED" | string;
   createdAt: string;
@@ -36,7 +37,10 @@ type FilterKey = (typeof FILTERS)[number]["key"];
 
 const STATUS_CHIP: Record<string, { label: string; className: string }> = {
   PENDING: { label: "Pending", className: "bg-amber-50 text-amber-700" },
+  UNAPPLIED: { label: "Needs review", className: "bg-amber-50 text-amber-700" },
   FAILED: { label: "Failed", className: "bg-red-50 text-red-700" },
+  REFUNDED: { label: "Refunded", className: "bg-slate-100 text-slate-700" },
+  PARTIAL_REFUNDED: { label: "Partially refunded", className: "bg-slate-100 text-slate-700" },
 };
 
 function studentName(entry: LedgerEntry) {
@@ -85,7 +89,7 @@ export function PaymentsLedger({ slug }: { slug: string }) {
         <p className="mt-1 text-sm text-slate-500">Every fee payment, newest first — at the bursary and online.</p>
       </div>
       {recordHref && (
-        <Button asChild className="h-11 rounded-xl px-5 font-semibold">
+        <Button asChild className="h-12 w-full rounded-xl px-5 font-semibold sm:w-auto">
           <Link href={recordHref}>
             <HandCoins className="mr-2 h-4 w-4" /> Record payment
           </Link>
@@ -113,7 +117,7 @@ export function PaymentsLedger({ slug }: { slug: string }) {
       {header}
 
       <div className="space-y-3">
-        <label className="flex h-11 items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 focus-within:border-blue-600 focus-within:ring-2 focus-within:ring-blue-600/20">
+        <label className="flex h-12 items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 focus-within:border-blue-600 focus-within:ring-2 focus-within:ring-blue-600/20">
           <Search className="h-4 w-4 shrink-0 text-slate-400" />
           <span className="sr-only">Search payments</span>
           <input
@@ -121,10 +125,10 @@ export function PaymentsLedger({ slug }: { slug: string }) {
             value={search}
             onChange={(event) => setSearch(event.target.value)}
             placeholder="Student, admission no. or reference"
-            className="min-w-0 flex-1 bg-transparent text-base text-slate-900 outline-none placeholder:text-slate-400 md:text-sm"
+            className="min-w-0 flex-1 bg-transparent text-base text-slate-900 outline-none placeholder:text-slate-600 md:text-sm"
           />
         </label>
-        <div className="-mx-4 flex gap-2 overflow-x-auto px-4 pb-1 md:mx-0 md:px-0" role="group" aria-label="Filter by how it was paid">
+        <div className="grid grid-cols-5 gap-1 sm:flex sm:gap-2" role="group" aria-label="Filter by how it was paid">
           {FILTERS.map((option) => (
             <button
               key={option.key}
@@ -132,9 +136,9 @@ export function PaymentsLedger({ slug }: { slug: string }) {
               aria-pressed={filter === option.key}
               onClick={() => setFilter(option.key)}
               className={cn(
-                "min-h-[40px] shrink-0 rounded-full border px-4 text-sm font-semibold transition-colors",
+                "min-h-11 min-w-0 rounded-xl border px-0.5 text-[11px] leading-tight font-semibold transition-colors min-[360px]:text-xs sm:px-4 sm:text-sm",
                 filter === option.key
-                  ? "border-blue-600 bg-blue-600 text-white"
+                  ? "border-blue-600 bg-primary text-primary-foreground"
                   : "border-slate-200 bg-white text-slate-600 hover:border-slate-300",
               )}
             >
@@ -165,11 +169,11 @@ export function PaymentsLedger({ slug }: { slug: string }) {
         <div className="rounded-2xl border border-dashed border-slate-200 bg-white px-6 py-12 text-center">
           <Banknote className="mx-auto h-8 w-8 text-slate-300" />
           <p className="mt-2 text-sm font-semibold text-slate-700">
-            {search || filter !== "all" ? "No payments match" : "No payments yet"}
+            {search || filter !== "all" ? "No matching payments" : "No payments yet"}
           </p>
           <p className="mt-1 text-xs text-slate-500">
             {search || filter !== "all"
-              ? "Try another name, reference or filter."
+              ? "Change payment method or clear your search."
               : "Money taken at the bursary and online fee payments appear here."}
           </p>
         </div>
@@ -178,7 +182,7 @@ export function PaymentsLedger({ slug }: { slug: string }) {
           {/* Phones: one row per payment */}
           <ul className="divide-y divide-slate-100 overflow-hidden rounded-2xl border border-slate-100 bg-white md:hidden">
             {entries.map((entry) => {
-              const chip = STATUS_CHIP[entry.status];
+              const chip = STATUS_CHIP[entry.status === "SUCCESS" && Number(entry.principalReversed ?? 0) > 0 ? "PARTIAL_REFUNDED" : entry.status];
               return (
                 <li key={entry.id} className="flex min-h-[68px] items-center gap-3 px-4 py-2.5">
                   <span className="min-w-0 flex-1">
@@ -189,7 +193,7 @@ export function PaymentsLedger({ slug }: { slug: string }) {
                     </span>
                   </span>
                   <span className="text-right">
-                    <span className="block text-sm font-semibold tabular-nums text-slate-900">{formatNaira(Number(entry.amount))}</span>
+                    <span className="block text-sm font-semibold tabular-nums text-slate-900">{formatNaira(entry.status === "REFUNDED" ? 0 : Number(entry.amount) - Number(entry.principalReversed ?? 0))}</span>
                     {chip && (
                       <span className={cn("mt-0.5 inline-block rounded-full px-2 py-0.5 text-xs font-semibold", chip.className)}>
                         {chip.label}
@@ -216,7 +220,7 @@ export function PaymentsLedger({ slug }: { slug: string }) {
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {entries.map((entry) => {
-                  const chip = STATUS_CHIP[entry.status];
+                  const chip = STATUS_CHIP[entry.status === "SUCCESS" && Number(entry.principalReversed ?? 0) > 0 ? "PARTIAL_REFUNDED" : entry.status];
                   return (
                     <tr key={entry.id} className="hover:bg-slate-50/60">
                       <td className="whitespace-nowrap px-5 py-3 text-slate-500">{paymentTime(entry.createdAt)}</td>
@@ -237,7 +241,7 @@ export function PaymentsLedger({ slug }: { slug: string }) {
                       </td>
                       <td className="max-w-[180px] truncate px-3 py-3 font-mono text-xs text-slate-500">{entry.reference}</td>
                       <td className="whitespace-nowrap px-5 py-3 text-right font-semibold tabular-nums text-slate-900">
-                        {formatNaira(Number(entry.amount))}
+                        {formatNaira(entry.status === "REFUNDED" ? 0 : Number(entry.amount) - Number(entry.principalReversed ?? 0))}
                       </td>
                     </tr>
                   );
