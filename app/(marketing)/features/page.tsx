@@ -42,7 +42,7 @@ const features = [
     icon: FinancialManagementIllustration,
     title: "Financial Management",
     description:
-      "Fee structures by category, auto-generated invoices, online payment collection (Paystack & Monnify), debt dashboard with top-debtor tracking.",
+      "Fee structures by category, auto-generated invoices, online payment collection via Paystack, debt dashboard with top-debtor tracking.",
     color: "bg-[#1447E6]/10 text-[#1447E6]",
   },
   {

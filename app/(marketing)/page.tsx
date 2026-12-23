@@ -143,7 +143,7 @@ export default function LandingPage() {
       title: "Financial Management",
       headline: "Fees, invoicing & collections in one flow",
       color: "bg-[#1447E6]/10 text-[#1447E6]",
-      desc: "Configurable fee structures by category, auto-generated invoicing, Paystack/Monnify online payment collection, a live debt dashboard with top-debtor tracking, and scratch-card result checking (arriving post-launch).",
+      desc: "Configurable fee structures by category, auto-generated invoicing, Paystack online payment collection, a live debt dashboard with top-debtor tracking, and scratch-card result checking (arriving post-launch).",
       screenSrc: "/marketing/finance-bursary.webp",
       screenAlt: "Real Hanoled Financial Management and Bursary screen",
       screenUrl: "hanoled.com/dashboard/bursary",
@@ -554,10 +554,6 @@ export default function LandingPage() {
                 <div className="flex items-center gap-2 font-extrabold text-[#3bb75e] tracking-tight text-xl">
                   <span className="h-3 w-3 bg-[#3bb75e] rounded-full" />
                   paystack
-                </div>
-                {/* Monnify simulation text logo */}
-                <div className="flex items-center gap-1.5 font-bold text-[#003399] tracking-tighter text-2xl italic">
-                  monnify
                 </div>
               </div>
             </div>
